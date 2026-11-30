@@ -15,6 +15,9 @@ pub(crate) mod actions;
 pub(crate) mod dump;
 mod node;
 pub(crate) mod roles;
+mod merge;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod tests;
 mod text;
