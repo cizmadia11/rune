@@ -1,0 +1,1 @@
+- Windows: a window's UI Automation answer to `WM_GETOBJECT` is handed to UI Automation after the adapter's state is released, so a nested `WM_GETOBJECT` sent while UI Automation takes it finds the adapter free instead of falling through to the default proxy.
