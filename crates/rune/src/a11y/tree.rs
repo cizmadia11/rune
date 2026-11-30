@@ -110,6 +110,8 @@ struct Found {
     kids: Vec<(usize, AkId)>,
     focus: AkId,
     scrollers: Vec<(usize, Walk)>,
+    /// `El::a11y_merge`: the later members' bounds, by the slot they joined.
+    merged: HashMap<usize, AkRect>,
 }
 
 #[cfg(test)]
@@ -310,6 +312,7 @@ impl<S: 'static> Runtime<S> {
         let mut focus = ROOT;
         let focused = self.focused_index();
         let content = self.a11y_content_prints();
+        let mut merges = super::a11y_merge::Merges::default();
         // Behind an open modal the tree holds only the modal and what contains it.
         let mut holds_modal = Vec::new();
         let modal = self.active_modal().is_some();
@@ -337,6 +340,17 @@ impl<S: 'static> Runtime<S> {
                     || !self.scene.contains(n.id) || (modal && !self.modal_member(i) && !holds_modal[i]);
             }
             if !w.gone && let Some(role) = self.a11y_role(i) {
+                let merge = self.a11y_merge_key(i);
+                // A later member of an `El::a11y_merge` node: its children join that node.
+                if let Some(t) = merge.and_then(|k| merges.joins(w.slot, k)) {
+                    slots[t].print = mix(slots[t].print, self.a11y_print(i, role, &w));
+                    merges.joined(t, self.a11y_member_rect(i, &w));
+                    if focused == Some(i) { focus = slots[t].id; }
+                    w.slot = t;
+                    walk[i] = w;
+                    continue;
+                }
+                if let Some(k) = merge { merges.starts(w.slot, k, slots.len()); }
                 let id = element_id(n.id);
                 let mut print = mix(self.a11y_print(i, role, &w), content.get(i).copied().unwrap_or(0));
                 if let Some(index) = self.a11y_index_in_list(i) { print = mix(print, index as u64 + 1); }
@@ -364,7 +378,7 @@ impl<S: 'static> Runtime<S> {
         for (k, s) in slots.iter_mut().enumerate() {
             s.print = mix(mix(s.print, kid_prints[k]), s.set_size.map_or(0, |n| n as u64 + 1));
         }
-        Found { slots, kids, focus, scrollers }
+        Found { slots, kids, focus, scrollers, merged: merges.into_bounds() }
     }
 
     /// The nodes of `found` whose `changed` flag is set, built, with their lines and links:
@@ -406,6 +420,7 @@ impl<S: 'static> Runtime<S> {
                 continue;
             };
             let mut node = self.a11y_node(i, s.role, &s.walk);
+            if let Some(&r) = found.merged.get(&k) { node.set_bounds(node.bounds().map_or(r, |b| b.union(r))); }
             if let Some(list) = self.virtuals.get(&self.nodes[i].path) { node.set_size_of_set(list.keys.len()); }
             // An app's own place in the set wins over the virtual list's index.
             if node.position_in_set().is_none() && let Some(index) = self.a11y_index_in_list(i) { node.set_position_in_set(index); }

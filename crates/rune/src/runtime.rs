@@ -374,6 +374,11 @@ mod a11y_node;
 mod a11y_text;
 #[path = "a11y/actions.rs"]
 mod a11y_actions;
+#[path = "a11y/merge.rs"]
+mod a11y_merge;
+#[cfg(test)]
+#[path = "a11y/merge_tests.rs"]
+mod a11y_merge_tests;
 use a11y_actions::A11yAct;
 #[cfg(test)]
 #[path = "a11y/tests.rs"]

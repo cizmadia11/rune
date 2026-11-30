@@ -58,6 +58,8 @@ pub(crate) struct A11yMore {
     pub described_by: Option<Cow<'static, str>>,
     /// `El::busy`.
     pub busy: bool,
+    /// `El::a11y_merge`'s key.
+    pub merge: Option<Cow<'static, str>>,
 }
 
 /// Accessibility state beyond role and label (`El::level`, `El::expanded`, `El::secure`, and
@@ -243,6 +245,24 @@ impl El {
     /// Rows of `virtual_rows` and `virtualize` lists get it without this.
     pub fn position_in_set(mut self, position: usize, size: usize) -> Self {
         self.cold_mut().a11y.more().set = Some((position, size));
+        self
+    }
+    /// Make this element one accessibility node with the elements before it that share `key`
+    /// under the same accessibility parent: the first one built is the node, and the children
+    /// of the rest join it, in order. A virtualized list that splits one long table, list or
+    /// quote across several rows gives each row's container the same key, so a screen reader
+    /// meets one table, list or quote whichever of its rows are built. Containers split inside
+    /// each other merge level by level when each level carries its own key. The node keeps the
+    /// first member's role, name, states, actions and identity; its bounds cover every member.
+    /// An element that scrolls, edits or shows text of its own stays its own node. This shapes
+    /// the native accessibility tree and `--tree`; a web page's mirror keeps each element its
+    /// own. An empty key merges nothing, and costs nothing.
+    pub fn a11y_merge(mut self, key: impl Into<String>) -> Self {
+        let key = key.into();
+        if key.is_empty() {
+            return self;
+        }
+        self.cold_mut().a11y.more().merge = Some(Cow::Owned(key));
         self
     }
     /// The keyboard shortcut that does what this control does, as the platform writes it
