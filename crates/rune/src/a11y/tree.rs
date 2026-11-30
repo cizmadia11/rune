@@ -63,6 +63,8 @@ pub(crate) struct A11yTree {
     /// The last walk's long fields, whose `lines_box_id` containers rebuild on scroll or lazy fill
     /// without rebuilding the field node or copying its value.
     long_fields: Vec<usize>,
+    /// The last walk's `El::a11y_merge` members, for a turn that only scrolled.
+    leaders: super::merge::Leaders,
     stamp: Option<Stamp>,
     /// The next update must hold the whole tree (activation, or the adapter asked again).
     full: bool,
@@ -128,8 +130,8 @@ struct Found {
     focus: AkId,
     scrollers: Vec<(usize, Walk)>,
     long_fields: Vec<(usize, Walk, u64)>,
-    /// `El::a11y_merge`: the later members' bounds, by the slot they joined.
-    merged: HashMap<usize, AkRect>,
+    /// `El::a11y_merge`: the later members' bounds and leaders.
+    merged: super::merge::Merged,
 }
 
 #[cfg(test)]
@@ -255,6 +257,7 @@ impl RuntimeCore {
             tree.changes = Changes { structure, moved };
             tree.scrollers = found.scrollers;
             tree.long_fields = found.long_fields.iter().map(|&(i, _, _)| i).collect();
+            tree.leaders = found.merged.leaders.clone();
             TreeUpdate { nodes: out, tree: full.then(|| self.a11y_info()), tree_id: TreeId::ROOT, focus: found.focus }
         };
         #[cfg(test)]
@@ -284,7 +287,8 @@ impl RuntimeCore {
         let (mut structure, mut moved) = (false, false);
         for &(i, w) in &scrollers {
             let Some(role) = self.a11y_role(i) else { continue };
-            let mut node = self.a11y_node(i, role, &w);
+            let none = super::merge::Leaders::default();
+            let mut node = self.a11y_node(i, role, &w, self.host.a11y().map_or(&none, |t| &t.leaders));
             let id = element_id(self.tree.nodes[i].id);
             let tree = self.host.a11y_mut()?;
             let Some(old) = tree.sent.get_mut(&id.0) else { continue };
@@ -374,8 +378,11 @@ impl RuntimeCore {
         let n = &self.tree.nodes[i];
         let id = self.link_focus().filter(|&k| n.text.as_ref().is_some_and(|t| k < t.cold.links.len()))
             .map_or(element_id(n.id), |k| link_id(n.id, k));
-        let sent = self.host.a11y().is_some_and(|t| t.sent.contains_key(&id.0));
-        if sent { id } else { ROOT }
+        let Some(tree) = self.host.a11y() else { return ROOT };
+        if tree.sent.contains_key(&id.0) { return id; }
+        // A later `El::a11y_merge` member is its node, as the last walk found.
+        let node = element_id(tree.leaders.node_of(n.id));
+        if tree.sent.contains_key(&node.0) { node } else { ROOT }
     }
 
     /// The whole tree now, whether or not a client listens: `--tree` and tests read it.
@@ -516,7 +523,8 @@ impl RuntimeCore {
                 // A later member of an `El::a11y_merge` node: its children join that node.
                 if let Some(t) = merge.and_then(|k| merges.joins(w.slot, k)) {
                     slots[t].print = mix(slots[t].print, self.a11y_print(i, role, &w));
-                    merges.joined(t, self.a11y_member_rect(i, &w));
+                    let leader = slots[t].element.map_or(n.id, |l| self.tree.nodes[l].id);
+                    merges.joined(t, self.a11y_member_rect(i, &w), n.id, leader);
                     if focused == Some(i) { focus = slots[t].id; }
                     w.slot = t;
                     walk[i] = w;
@@ -551,7 +559,16 @@ impl RuntimeCore {
         for (k, s) in slots.iter_mut().enumerate() {
             s.print = mix(mix(s.print, kid_prints[k]), s.set_size.map_or(0, |n| n as u64 + 1));
         }
-        Found { slots, kids, focus, scrollers, long_fields, merged: merges.into_bounds() }
+        let merged = merges.finish();
+        // An active descendant that merged away names its node: the owner's fingerprint follows
+        // which node that is.
+        for s in slots.iter_mut() {
+            let Some(i) = s.element.filter(|&i| self.tree.nodes[i].a11y.more.as_deref().is_some_and(|m| m.active.is_some())) else { continue };
+            let Some(j) = self.a11y_active_descendant(i) else { continue };
+            let id = self.tree.nodes[j].id;
+            if merged.leaders.merged(id) { s.print = mix(s.print, merged.leaders.node_of(id).0); }
+        }
+        Found { slots, kids, focus, scrollers, long_fields, merged }
     }
 
     /// The nodes of `found` whose `changed` flag is set, built, with their lines and links:
@@ -592,8 +609,8 @@ impl RuntimeCore {
                 out.push((ROOT, root, s.print));
                 continue;
             };
-            let mut node = self.a11y_node(i, s.role, &s.walk);
-            if let Some(&r) = found.merged.get(&k) { node.set_bounds(node.bounds().map_or(r, |b| b.union(r))); }
+            let mut node = self.a11y_node(i, s.role, &s.walk, &found.merged.leaders);
+            if let Some(&r) = found.merged.bounds.get(&k) { node.set_bounds(node.bounds().map_or(r, |b| b.union(r))); }
             if let Some(list) = self.commit.virtuals.get(&self.tree.nodes[i].path) { node.set_size_of_set(list.keys.len()); }
             // An app's own place in the set wins over the virtual list's index.
             if node.position_in_set().is_none() && let Some(index) = self.a11y_index_in_list(i) { node.set_position_in_set(index); }

@@ -218,3 +218,70 @@ fn a_virtualized_table_stays_one_table_as_it_scrolls() {
     let rows = kids(tables[0]);
     assert!(rows.len() >= 8 && rows.contains(&"r79"), "the mounted rows, through the last: {rows:?}");
 }
+
+/// The split table of `table_doc` in a scroll viewport, with its later group focusable.
+fn scrolled_doc(_: &(), _: &mut Cx<()>) -> El {
+    col().key("scroller").w_full().h(100.0).scroll(ScrollSpec { stick_bottom: false }).child(
+        col().key("doc").role("document").w_full()
+            .child(table_group(0..8))
+            .child(table_group(8..12).focusable(true).label("Table end")),
+    )
+}
+
+fn node_key(update: &accesskit::TreeUpdate, id: accesskit::NodeId, rt_tree: &accesskit::TreeUpdate) -> Option<String> {
+    update.nodes.iter().chain(&rt_tree.nodes).find(|(n, _)| *n == id).and_then(|(_, n)| n.author_id().map(str::to_owned))
+}
+
+#[test]
+fn a_scroll_keeps_focus_on_the_merged_node() {
+    let mut rt = Runtime::new((), scrolled_doc, (300.0, 100.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.window_focus(true);
+    rt.key(KeyEvent { key: Key::Tab, mods: Default::default() });
+    rt.frame(0.0);
+    rt.a11y_activate("Doc");
+    let full = rt.a11y_update().expect("the whole tree");
+    assert_eq!(node_key(&full, full.focus, &full).as_deref(), Some("t-0"));
+    rt.frame(0.0);
+    assert!(rt.a11y_update().is_none(), "settled");
+    rt.wheel(150.0, 50.0, 40.0);
+    for _ in 0..3 { rt.frame(0.0); }
+    let scrolled = rt.a11y_update().expect("scrolled");
+    let changed: Vec<_> = scrolled.nodes.iter().filter_map(|(_, n)| n.author_id()).collect();
+    assert_eq!(changed, ["scroller"], "a turn that only scrolled");
+    assert_eq!(node_key(&scrolled, scrolled.focus, &rt.accessibility_tree()).as_deref(), Some("t-0"), "focus stays on the merged node, not the window");
+}
+
+#[derive(Default)]
+struct Options {
+    /// Whether the option's first part is built.
+    first: bool,
+}
+
+/// A focused listbox whose active option is split in two, naming the later part.
+fn options(s: &Options, _: &mut Cx<Options>) -> El {
+    let part = |k: &str, words: &str| row().key(k.to_owned()).role("option").a11y_merge("one").h(20.0).child(text(words.to_owned()));
+    let mut list = col().key("lb").role("listbox").label("Choices").focusable(true).active_descendant("one-b");
+    if s.first { list = list.child(part("one-a", "One")); }
+    col().w_full().child(list.child(part("one-b", "continued")).child(row().key("two").role("option").h(20.0).child(text("Two"))))
+}
+
+fn active_key(tree: &accesskit::TreeUpdate) -> Option<String> {
+    let (_, lb) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("lb"))?;
+    let id = lb.active_descendant()?;
+    tree.nodes.iter().find(|(n, _)| *n == id).and_then(|(_, n)| n.author_id().map(str::to_owned))
+}
+
+#[test]
+fn an_active_descendant_that_merged_away_names_its_node() {
+    let mut rt = Runtime::new(Options { first: true }, options, (300.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert_eq!(active_key(&rt.accessibility_tree()).as_deref(), Some("one-a"), "the active option's node, which the tree holds");
+    // Test builds check every update against a whole build: the listbox follows the node.
+    rt.a11y_activate("Options");
+    rt.a11y_update().expect("the whole tree");
+    rt.update(|s, _| s.first = false);
+    for t in 1..4 { rt.frame(f64::from(t)); }
+    rt.a11y_update().expect("the first part went");
+    assert_eq!(active_key(&rt.accessibility_tree()).as_deref(), Some("one-b"));
+}
