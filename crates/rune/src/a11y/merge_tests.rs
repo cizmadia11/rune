@@ -194,6 +194,10 @@ fn long_table(s: &Long, _: &mut Cx<Long>) -> El {
 fn a_virtualized_table_stays_one_table_as_it_scrolls() {
     let mut rt = Runtime::new(Long { groups: 10 }, long_table, (300.0, 200.0), Env::new(true, 1.0));
     for _ in 0..4 { rt.frame(0.0); }
+    // Test builds check every update against a whole build (`a11y_check_sent`), so the node's
+    // move to the next group built is sent as an incremental update and checked.
+    rt.a11y_activate("Long");
+    rt.a11y_update().expect("the whole tree");
     let tree = rt.accessibility_json();
     assert_eq!(with_role(&tree, "table").len(), 1, "{tree:#}");
     // A virtual row takes its list key.
@@ -201,7 +205,12 @@ fn a_virtualized_table_stays_one_table_as_it_scrolls() {
     let (id, _) = rt.accessibility_tree().nodes.into_iter().find(|(_, n)| n.author_id() == Some("scroller")).unwrap();
     let to = ActionData::SetScrollOffset(accesskit::Point { x: 0.0, y: 1400.0 });
     assert!(rt.a11y_action(&ActionRequest { action: Ak::SetScrollOffset, target_tree: TreeId::ROOT, target_node: id, data: Some(to) }));
-    for _ in 0..4 { rt.frame(0.0); }
+    let mut updates = 0;
+    for _ in 0..4 {
+        rt.frame(0.0);
+        updates += usize::from(rt.a11y_update().is_some());
+    }
+    assert!(updates > 0, "scrolling the table sent updates");
     let tree = rt.accessibility_json();
     assert!(find(&tree, "g-0").is_none(), "the first group scrolled away and is not built");
     let tables = with_role(&tree, "table");
