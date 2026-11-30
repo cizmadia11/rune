@@ -13,6 +13,31 @@ pub(super) struct Merges {
     first: HashMap<(usize, u64), usize>,
     /// The later members' bounds, folded per slot they joined.
     bounds: HashMap<usize, AkRect>,
+    /// Each later member's runtime id, to the id of the element that is its node.
+    leaders: HashMap<u64, u64>,
+}
+
+/// What a walk found merged: what [`Leaders`] and the merged nodes' bounds come from.
+#[derive(Default)]
+pub(super) struct Merged {
+    /// The later members' bounds, by the slot they joined.
+    pub(super) bounds: HashMap<usize, AkRect>,
+    pub(super) leaders: Leaders,
+}
+
+/// Each later member of an `El::a11y_merge` node, by runtime id, to the element that is the
+/// node: a focus or an active descendant on a member names the node, which the tree holds.
+#[derive(Clone, Default)]
+pub(crate) struct Leaders(HashMap<u64, u64>);
+
+impl Leaders {
+    /// The runtime id whose node stands for element `id`: its leader's when it merged away.
+    pub(super) fn node_of(&self, id: rune_motion::NodeId) -> rune_motion::NodeId {
+        self.0.get(&id.0).map_or(id, |&l| rune_motion::NodeId(l))
+    }
+
+    /// Whether element `id` merged into another's node.
+    pub(super) fn merged(&self, id: rune_motion::NodeId) -> bool { self.0.contains_key(&id.0) }
 }
 
 impl Merges {
@@ -23,13 +48,13 @@ impl Merges {
     /// The element keyed `key` under `parent` became `slot`.
     pub(super) fn starts(&mut self, parent: usize, key: u64, slot: usize) { self.first.insert((parent, key), slot); }
 
-    /// A later member with box `r` joined `slot`.
-    pub(super) fn joined(&mut self, slot: usize, r: AkRect) {
+    /// Later member `member`, with box `r`, joined `slot`, whose node is element `leader`.
+    pub(super) fn joined(&mut self, slot: usize, r: AkRect, member: rune_motion::NodeId, leader: rune_motion::NodeId) {
         self.bounds.entry(slot).and_modify(|b| *b = b.union(r)).or_insert(r);
+        self.leaders.insert(member.0, leader.0);
     }
 
-    /// The later members' bounds, by the slot they joined.
-    pub(super) fn into_bounds(self) -> HashMap<usize, AkRect> { self.bounds }
+    pub(super) fn finish(self) -> Merged { Merged { bounds: self.bounds, leaders: Leaders(self.leaders) } }
 }
 
 impl<S: 'static> Runtime<S> {

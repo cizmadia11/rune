@@ -116,8 +116,9 @@ impl<S: 'static> Runtime<S> {
         sub
     }
 
-    /// Node `i` as an AccessKit node of `role`, without its children.
-    pub(super) fn a11y_node(&self, i: usize, role: Role, w: &Walk) -> AkNode {
+    /// Node `i` as an AccessKit node of `role`, without its children. `leaders` names the node
+    /// an element that merged away (`El::a11y_merge`) is.
+    pub(super) fn a11y_node(&self, i: usize, role: Role, w: &Walk, leaders: &super::a11y_merge::Leaders) -> AkNode {
         let n = &self.nodes[i];
         let handlers = n.handlers.get();
         let input = n.input.as_deref();
@@ -170,7 +171,8 @@ impl<S: 'static> Runtime<S> {
                 Some(false) => node.set_sort_direction(accesskit::SortDirection::Descending),
                 None => {}
             }
-            if let Some(j) = self.a11y_active_descendant(i) { node.set_active_descendant(super::a11y_tree::element_id(self.nodes[j].id)); }
+            // One that merged into an `El::a11y_merge` node names that node.
+            if let Some(j) = self.a11y_active_descendant(i) { node.set_active_descendant(super::a11y_tree::element_id(leaders.node_of(self.nodes[j].id))); }
             if m.busy { node.set_busy(); }
         }
         if let Some(v) = more.and_then(|m| m.value.as_deref()) { node.set_value(v); }
@@ -250,7 +252,7 @@ impl<S: 'static> Runtime<S> {
     }
 
     /// The element node `i`'s `El::active_descendant` names, if it is in the tree.
-    fn a11y_active_descendant(&self, i: usize) -> Option<usize> {
+    pub(super) fn a11y_active_descendant(&self, i: usize) -> Option<usize> {
         let key = self.nodes[i].a11y.more.as_deref()?.active.as_deref()?;
         // Its own rows first: a row id may also key something elsewhere.
         let inside = |j: &usize| std::iter::successors(self.nodes[*j].parent, |&p| self.nodes[p].parent).any(|p| p == i);
