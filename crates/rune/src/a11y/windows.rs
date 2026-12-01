@@ -30,12 +30,7 @@ unsafe extern "system" fn subclass(hwnd: windows_sys::Win32::Foundation::HWND, m
     let state = unsafe { &*(data as *const RefCell<State>) };
     match message {
         WM_GETOBJECT => {
-            // The answer calls into UIA, which may send a nested WM_GETOBJECT: borrow only to
-            // build it.
-            let result = state.try_borrow_mut().ok().and_then(|mut s| {
-                let s = &mut *s;
-                s.adapter.handle_wm_getobject(WPARAM(wparam), LPARAM(lparam), &mut s.activation).map(|r| -> LRESULT { r.into() })
-            });
+            let result: Option<LRESULT> = answer(state, |s| s.adapter.handle_wm_getobject(WPARAM(wparam), LPARAM(lparam), &mut s.activation));
             if let Some(result) = result { return result.0; }
         }
         WM_SETFOCUS | WM_KILLFOCUS | WM_ACTIVATEAPP => {
@@ -48,6 +43,15 @@ unsafe extern "system" fn subclass(hwnd: windows_sys::Win32::Foundation::HWND, m
     }
     // SAFETY: forwarding the message this subclass received.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+/// Builds `WM_GETOBJECT`'s answer under the borrow and converts it after the borrow ends.
+/// Converting it calls `UiaReturnRawElementProvider`, which can send this window a nested
+/// `WM_GETOBJECT` before it returns; that one must find `State` free, or it falls through to
+/// the default proxy and UI Automation gets two providers for one window.
+fn answer<S, A: Into<R>, R>(state: &RefCell<S>, build: impl FnOnce(&mut S) -> Option<A>) -> Option<R> {
+    let built = state.try_borrow_mut().ok().and_then(|mut s| build(&mut s));
+    built.map(Into::into)
 }
 
 /// A focus notification can synchronously reenter WM_GETOBJECT: release the borrow first.
@@ -104,3 +108,7 @@ impl Drop for Adapter {
         unsafe { RemoveWindowSubclass(self.hwnd as _, Some(subclass), SUBCLASS_ID); }
     }
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;
