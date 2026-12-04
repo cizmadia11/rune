@@ -763,6 +763,14 @@ impl<S: 'static> Host<S> {
         // Before it shows, so the title bar never appears.
         #[cfg(target_os = "windows")]
         let frame = self.titlebar.and_then(|t| crate::platform::win32::CustomFrame::install(&window, t.height()));
+        // First, before anything observes the view (macOS) or an assistive client asks.
+        let a11y = {
+            let handle = self.native_handle.clone();
+            crate::a11y::Adapter::new(&window, Arc::new(move || handle.send(WakeEvent::A11y)))
+        };
+        // Only after the adapter: showing it can bring a WM_GETOBJECT, which before the adapter's
+        // subclass the default proxy would answer, giving UI Automation two providers for one
+        // window (Gold #3).
         #[cfg(target_os = "windows")]
         let cloak = crate::platform::win32::Cloak::default();
         #[cfg(target_os = "windows")]
@@ -770,11 +778,6 @@ impl<S: 'static> Host<S> {
             cloak.hold(&window, Instant::now() + win::READY_FALLBACK);
             window.set_visible(true);
         }
-        // First, before anything observes the view (macOS) or an assistive client asks.
-        let a11y = {
-            let handle = self.native_handle.clone();
-            crate::a11y::Adapter::new(&window, Arc::new(move || handle.send(WakeEvent::A11y)))
-        };
         #[cfg(target_os = "macos")]
         crate::native_menu::adopt_standard_view();
         #[cfg(target_os = "macos")]

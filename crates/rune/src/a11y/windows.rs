@@ -1,6 +1,7 @@
 //! UI Automation for a window: AccessKit's adapter answers the window's `WM_GETOBJECT`.
-//! AccessKit's own subclassing adapter must exist before the window first shows; Rune's windows
-//! open shown, so this subclasses with `SetWindowSubclass` instead, which works at any time.
+//! It subclasses with `SetWindowSubclass`, which works at any time. Rune's host still makes it
+//! before the window first shows, so no `WM_GETOBJECT` reaches the window before the adapter
+//! answers it (Gold #3).
 
 use std::cell::RefCell;
 
@@ -70,12 +71,18 @@ fn window_focused(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
 impl Adapter {
     pub(super) fn new(window: &winit::window::Window, activation: Activation, actions: Actions) -> Option<Self> {
         let RawWindowHandle::Win32(h) = window.window_handle().ok()?.as_raw() else { return None };
-        let hwnd = h.hwnd.get();
+        // SAFETY: winit's window is live and owned by this thread, and outlives the adapter.
+        unsafe { Self::from_hwnd(h.hwnd.get(), activation, actions) }
+    }
+
+    /// # Safety
+    /// `hwnd` is a live window this thread owns, and it outlives the adapter.
+    unsafe fn from_hwnd(hwnd: isize, activation: Activation, actions: Actions) -> Option<Self> {
         let focused = window_focused(hwnd as _);
         let adapter = accesskit_windows::Adapter::new(HWND(hwnd as *mut _), focused, actions);
         let state = Box::new(RefCell::new(State { adapter, activation }));
-        // SAFETY: the window is live and owned by this thread; `state` outlives the subclass,
-        // which `Drop` removes first.
+        // SAFETY: the caller's window is live and owned by this thread; `state` outlives the
+        // subclass, which `Drop` removes first.
         let ok = unsafe { SetWindowSubclass(hwnd as _, Some(subclass), SUBCLASS_ID, &*state as *const RefCell<State> as usize) };
         (ok != 0).then_some(Adapter { hwnd, state })
     }
