@@ -104,18 +104,23 @@ impl BoxLayout {
         inset: [0.0; 4],
     };
 
+    /// Taffy's layout as a box. A non-finite style length (a `NaN` gap or margin, an infinite
+    /// width or padding) comes out of Taffy as `NaN` or infinite positions and sizes; those
+    /// read as 0, as a `NaN` width already does, so hit testing, painting and accessibility
+    /// bounds never see them.
     #[inline(always)]
     pub fn from_taffy(l: &Layout) -> Self {
+        let f = |v: f32| if v.is_finite() { v } else { 0.0 };
         Self {
-            x: l.location.x,
-            y: l.location.y,
-            w: l.size.width,
-            h: l.size.height,
+            x: f(l.location.x),
+            y: f(l.location.y),
+            w: f(l.size.width),
+            h: f(l.size.height),
             inset: [
-                l.padding.left + l.border.left,
-                l.padding.top + l.border.top,
-                l.padding.right + l.border.right,
-                l.padding.bottom + l.border.bottom,
+                f(l.padding.left + l.border.left),
+                f(l.padding.top + l.border.top),
+                f(l.padding.right + l.border.right),
+                f(l.padding.bottom + l.border.bottom),
             ],
         }
     }

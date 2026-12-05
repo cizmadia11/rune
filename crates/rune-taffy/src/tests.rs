@@ -18,6 +18,17 @@ fn compact_types_stay_within_size_budgets() {
 }
 
 #[test]
+fn a_box_layout_reads_non_finite_taffy_output_as_zero() {
+    let mut l = taffy::tree::Layout::new();
+    l.location = Point { x: f32::NAN, y: 4.0 };
+    l.size = Size { width: f32::INFINITY, height: 8.0 };
+    l.padding = Rect { left: f32::INFINITY, right: 1.0, top: f32::NAN, bottom: 2.0 };
+    let b = BoxLayout::from_taffy(&l);
+    assert_eq!([b.x, b.y, b.w, b.h], [0.0, 4.0, 0.0, 8.0]);
+    assert_eq!(b.inset, [0.0, 0.0, 1.0, 2.0]);
+}
+
+#[test]
 fn compact_style_round_trips_all_length_variants() {
     let hot_dims = [
         Dimension::auto(),

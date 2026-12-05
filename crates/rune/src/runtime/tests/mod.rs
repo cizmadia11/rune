@@ -19,6 +19,7 @@ mod layout_rows;
 mod loop_sleep;
 mod matched_scroll;
 mod no_motion;
+mod non_finite_layout;
 mod one_snap;
 mod picture_scale;
 mod pointer_drag;
