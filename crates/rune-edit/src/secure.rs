@@ -132,7 +132,7 @@ impl TextEdit {
     pub fn display_index(&self, byte: usize) -> usize {
         match self.masking() {
             Masking::Hidden { multiline: true } => if self.text.is_empty() { 0 } else { MULTILINE_SECURE_MASK.len() },
-            Masking::Hidden { multiline: false } => self.text[..byte.min(self.text.len())].chars().count() * '•'.len_utf8(),
+            Masking::Hidden { multiline: false } => self.text[..self.text.floor_char_boundary(byte)].chars().count() * '•'.len_utf8(),
             Masking::Plain | Masking::Shown => byte.min(self.text.len()),
         }
     }

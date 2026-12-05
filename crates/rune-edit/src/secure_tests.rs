@@ -39,3 +39,15 @@ fn conceal_keeps_exactly_the_mask_the_hidden_field_drew() {
     plain.conceal();
     assert_eq!((plain.text.as_str(), plain.is_revealed()), ("kept", true), "a plain field has nothing to conceal");
 }
+
+#[test]
+fn a_hidden_field_maps_a_caret_left_inside_a_character_to_its_start() {
+    // An app replaced `text` and left the caret where the old text had a boundary.
+    let mut e = TextEdit::new("🙂é").secure();
+    e.anchor = 1;
+    e.focus = 5;
+    assert_eq!(e.display_index(1), 0, "inside the emoji: before its bullet");
+    assert_eq!(e.display_index(5), '•'.len_utf8(), "inside the é: after the emoji's bullet");
+    assert_eq!(e.display_selection_range(e.anchor, e.focus), (0, '•'.len_utf8()));
+    assert_eq!(e.display_index(99), 2 * '•'.len_utf8(), "past the end: after the last bullet");
+}
