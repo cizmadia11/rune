@@ -4,7 +4,6 @@
 
 use super::*;
 
-#[allow(dead_code)]
 impl<S: 'static> Runtime<S> {
     // ── Update ─────────────────────────────────────────────────────────────────────────────────
 
@@ -51,30 +50,28 @@ impl<S: 'static> Runtime<S> {
         core.frame(&mut app, dt)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn frame_split(&mut self, catch_up: f64, dt: f64) -> bool {
         let (core, mut app) = self.split_mut();
         core.frame_split(&mut app, catch_up, dt)
     }
 
-    #[inline(always)]
-    pub(crate) fn hidden_timer_frame(&mut self) {
-        let (core, mut app) = self.split_mut();
-        core.hidden_timer_frame(&mut app);
-    }
-
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn build_for_show(&mut self) -> bool {
         let (core, mut app) = self.split_mut();
         core.build_for_show(&mut app)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn hidden_wake(&mut self) -> bool {
         let (core, mut app) = self.split_mut();
         core.hidden_wake(&mut app)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn covered_wake(&mut self) -> bool {
         let (core, mut app) = self.split_mut();
@@ -88,14 +85,19 @@ impl<S: 'static> Runtime<S> {
         core.window_focus(&mut app, focused);
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn keys_lost(&mut self) { self.core_mut().keys_lost(); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn keys_queued(&self) -> bool { self.core().keys_queued() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn needs_commit(&self) -> bool { self.core().needs_commit() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn stale(&self) -> bool { self.core().stale() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn patch_pending(&self) -> bool { self.core().patch_pending() }
 
@@ -107,10 +109,13 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub fn settle_all(&mut self) { self.core_mut().settle_all(); }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn ignore_minimize(&mut self, what: &str) { self.core_mut().ignore_minimize(what); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn minimize_step(&mut self, event: crate::window::MinimizeEvent) -> bool { self.core_mut().minimize_step(event) }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn schedule_pending_wakes(&mut self) { self.core_mut().schedule_pending_wakes(); }
 
@@ -151,10 +156,6 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub(crate) fn fp_loops(&self) -> Vec<String> { self.core().fp_loops() }
 
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn loops_shown(&self) -> bool { self.core().loops_shown() }
-
     // ── Viewport, zoom & window requests ───────────────────────────────────────────────────────
 
     /// The window's size in its points and its scale.
@@ -163,6 +164,7 @@ impl<S: 'static> Runtime<S> {
         self.core_mut().set_viewport(viewport, scale);
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn step_viewport(&mut self, viewport: (f32, f32), scale: f32) {
         self.core_mut().step_viewport(viewport, scale);
@@ -195,6 +197,7 @@ impl<S: 'static> Runtime<S> {
         core.content_height(&app)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_window_origin(&mut self, origin: (f32, f32)) -> bool {
         self.core_mut().set_window_origin(origin)
@@ -206,6 +209,7 @@ impl<S: 'static> Runtime<S> {
     pub fn set_system_dark(&mut self, dark: bool) { self.core_mut().set_system_dark(dark); }
     #[inline(always)]
     pub fn set_titlebar_inset(&mut self, points: f32) { self.core_mut().set_titlebar_inset(points); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn system_accent(&self) -> crate::SystemAccent { self.core().system_accent() }
     #[inline(always)]
@@ -222,10 +226,9 @@ impl<S: 'static> Runtime<S> {
     pub fn set_system_reduced_motion(&mut self, reduced: bool) { self.core_mut().set_system_reduced_motion(reduced); }
     #[inline(always)]
     pub fn system_reduced_motion(&self) -> bool { self.core().host.system_reduced_motion() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn system_scroll_bars_state(&self) -> crate::platform::scroll_bars::SystemScrollBars { self.core().system_scroll_bars_state() }
-    #[inline(always)]
-    pub(crate) fn set_system_scroll_bars_state(&mut self, next: crate::platform::scroll_bars::SystemScrollBars) { self.core_mut().set_system_scroll_bars_state(next); }
     #[inline(always)]
     pub fn set_system_scroll_bars(&mut self, bars: crate::ScrollBars) { self.core_mut().set_system_scroll_bars(bars); }
     #[inline(always)]
@@ -245,8 +248,6 @@ impl<S: 'static> Runtime<S> {
     pub fn set_font_families(&mut self, sans: &str, mono: &str) { self.core_mut().set_font_families(sans, mono); }
     #[inline(always)]
     pub fn font_families(&self) -> (&str, &str) { self.core().font_families() }
-    #[inline(always)]
-    pub(crate) fn follow_font_families(&mut self) -> bool { self.core_mut().follow_font_families() }
 
     #[inline(always)]
     pub fn set_srgb_blend(&mut self, enabled: bool) { self.core_mut().set_srgb_blend(enabled); }
@@ -284,9 +285,6 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub fn presented_pose(&self, key: &str) -> Option<Pose> { self.core().presented_pose(key) }
 
-    #[inline(always)]
-    pub(crate) fn backdrop_dark(&self) -> Option<bool> { self.core().backdrop_dark() }
-
     // ── Motion, live, timers, paint, clipboard, memo & URLs ────────────────────────────────────
 
     #[inline(always)]
@@ -297,16 +295,13 @@ impl<S: 'static> Runtime<S> {
     pub fn live_only_warnings(&self) -> &[String] { self.core().live_only_warnings() }
 
     #[inline(always)]
-    pub(crate) fn live_wake(&self) -> &Arc<crate::live::Wake> { self.core().live_wake() }
-    #[inline(always)]
     pub fn set_live_waker(&mut self, waker: Waker) { self.core_mut().set_live_waker(waker); }
     #[inline(always)]
     pub fn set_live_visible(&mut self, visible: bool) {
         let (core, mut app) = self.split_mut();
         core.set_live_visible(&mut app, visible);
     }
-    #[inline(always)]
-    pub(crate) fn live_notifier(&self) -> impl FnOnce() + Send + 'static { self.core().live_notifier() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn live_visible(&self) -> bool { self.core().live_visible() }
     #[inline(always)]
@@ -319,53 +314,36 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub fn rewind(&self) -> Option<&crate::rewind::Rewind> { self.core().motion.rewind() }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn poll_hidden(&mut self) -> bool {
         let (core, mut app) = self.split_mut();
         core.poll_hidden(&mut app)
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn resting_wake(&mut self) -> Option<bool> {
         let (core, mut app) = self.split_mut();
         core.resting_wake(&mut app)
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn resting_wake_frame(&mut self, frame: bool) { self.core_mut().resting_wake_frame(frame); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn cancel_timer_frame(&mut self) { self.core_mut().cancel_timer_frame(); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn rests(&self) -> bool { self.core().rests() }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn cycle_paint(&self) -> (u64, Vec<u32>) { self.core().cycle_paint() }
-    #[inline(always)]
-    pub(crate) fn paint_count(&self) -> u64 { self.core().paint_count() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn paint_cycle_tick(&mut self) -> bool { self.core_mut().paint_cycle_tick() }
-    #[inline(always)]
-    pub(crate) fn loop_step(&mut self, dt: f64) -> Result<Vec<u32>, &'static str> { self.core_mut().loop_step(dt) }
-    #[inline(always)]
-    pub(crate) fn loop_check_on(&self) -> bool { self.core().loop_check_on() }
-    #[inline(always)]
-    pub(crate) fn loop_checked(&mut self) -> Option<(usize, f32)> { self.core_mut().loop_checked() }
     #[cfg(test)]
     #[inline(always)]
     pub(crate) fn paints(&self) -> HashMap<(String, bool), crate::motion_gate::check::paint::Paint> { self.core().paints() }
-    #[inline(always)]
-    pub(crate) fn played_keys(&self) -> u64 {
-        match self.hooks.playground.as_deref() {
-            Some(p) => p.played,
-            None => 0,
-        }
-    }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn interaction_presented(&mut self, submitted: crate::time::Instant, presents_at: Option<crate::time::Instant>) {
         self.core_mut().interaction_presented(submitted, presents_at);
     }
-    #[inline(always)]
-    pub(crate) fn interaction_flush(&mut self) { self.core_mut().interaction_flush(); }
 
     /// Use a shared in-memory clipboard (`clipboard::memory()`) instead of the OS one.
     #[inline(always)]
@@ -421,76 +399,48 @@ impl<S: 'static> Runtime<S> {
     #[cfg(test)]
     #[inline(always)]
     pub(crate) fn web_a11y_items(&self) -> Vec<web_a11y::A11yItem> { self.core().web_a11y_items() }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn page_scroll_x(&self) -> Vec<(String, f32)> { self.core().page_scroll_x() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn web_a11y_scrolled_only(&self, mirror: &web_a11y::A11yMirror) -> bool { self.core().web_a11y_scrolled_only(mirror) }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn web_a11y<'a>(&self, mirror: &'a mut web_a11y::A11yMirror) -> Option<&'a str> { self.core().web_a11y(mirror) }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_a11y_focus<'a>(&self, mirror: &'a mut web_a11y::A11yMirror) -> Option<&'a str> { self.core().web_a11y_focus(mirror) }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn web_a11y_action(&mut self, event: &serde_json::Value) -> bool { self.core_mut().web_a11y_action(event) }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn export_nodes(&self) -> Vec<web_export::ExportNode> { self.core().export_nodes() }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn page_mode(&mut self) { self.core_mut().page_mode(); }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn page_height(&self) -> f32 { self.core().page_height() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_band(&mut self, band: f32, view: f32) -> bool { self.core_mut().set_band(band, view) }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_page_scroll(&mut self, y: f32) -> bool { self.core_mut().set_page_scroll(y) }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn page_scroll_y(&self) -> f32 { self.core().page_scroll_y() }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn page_window(&self) -> (f32, f32) { self.core().page_window() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_page_scroll_x(&mut self, path: &str, x: f32) -> bool { self.core_mut().set_page_scroll_x(path, x) }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn page_offset(&self) -> f32 { self.core().page_offset() }
 
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_release_needs_frame(&self) -> bool { self.core().web_release_needs_frame() }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_focus_field(&mut self) -> bool {
-        let (core, mut app) = self.split_mut();
-        core.web_focus_field(&mut app)
-    }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_edit_context(&mut self, mirror: &mut web_runtime::Mirror) -> Option<bool> {
-        let (core, mut app) = self.split_mut();
-        core.web_edit_context(&mut app, mirror)
-    }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_context(&self, mirror: &mut web_runtime::Mirror) -> bool { self.core().web_context(mirror) }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn web_key(&mut self, event: &serde_json::Value) -> bool {
         let (core, mut app) = self.split_mut();
         core.web_key(&mut app, event)
     }
-    #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    pub(crate) fn web_secure(&mut self, key: &str, text: String) { self.core_mut().web_secure(key, text); }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn web_edit(&mut self, event: &serde_json::Value) {
         let (core, mut app) = self.split_mut();

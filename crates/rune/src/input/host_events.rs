@@ -52,7 +52,7 @@ pub(crate) enum WheelOutcome {
 
 /// Host-neutral mouse button input at view point `(x, y)`.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) struct MouseButtonInput {
     pub x: f32,
     pub y: f32,
@@ -65,7 +65,7 @@ pub(crate) struct MouseButtonInput {
 
 /// Resolved mouse button action after macOS Ctrl+click mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) enum ButtonAction {
     PrimaryDown,
     PrimaryUp,
@@ -76,14 +76,14 @@ pub(crate) enum ButtonAction {
 }
 
 /// Converts physical surface pixels into view points (dividing by `rt.input_scale()` = scale × zoom).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn physical_point(rt: &RuntimeCore, x: f64, y: f64) -> (f32, f32) {
     let scale = rt.input_scale();
     (x as f32 / scale, y as f32 / scale)
 }
 
 /// Converts logical window points (CSS pixels on web) into view points (dividing by `rt.zoom()`).
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn window_point(rt: &RuntimeCore, x: f32, y: f32) -> (f32, f32) {
     let zoom = rt.zoom();
     (x / zoom, y / zoom)
@@ -91,7 +91,7 @@ pub(crate) fn window_point(rt: &RuntimeCore, x: f32, y: f32) -> (f32, f32) {
 
 /// Classifies a mouse button press/release, turning primary Ctrl+click into a secondary click
 /// when `ctrl_click_is_secondary` is true (macOS) and pairing its release via `control_click`.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn mouse_button_action(
     button: crate::PointerButton,
     pressed: bool,
@@ -126,7 +126,7 @@ pub(crate) fn mouse_button_action(
 
 /// Dispatches a host-neutral mouse button event through the runtime, returning the resolved
 /// [`ButtonAction`] so callers can run host-specific side effects.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn mouse_button_core(
     rt: &mut RuntimeCore,
     app: &mut dyn AppDriver,
@@ -181,7 +181,7 @@ pub(crate) fn touch_promoted() -> bool {
 pub(crate) fn touch_promoted() -> bool { false }
 
 /// Builds a `ModifiersState` from individual shift/ctrl/alt/meta flags.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn modifiers_from_flags(shift: bool, ctrl: bool, alt: bool, meta: bool) -> ModifiersState {
     let mut state = ModifiersState::empty();
     if shift { state |= ModifiersState::SHIFT; }
@@ -213,7 +213,7 @@ pub(crate) fn modifiers(
 
 /// Updates tracked modifiers and notifies the runtime only when `next` differs from `*mods`.
 /// Used where both DOM capture refresh and winit's `ModifiersChanged` report the same transition.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn sync_modifiers(
     rt: &mut RuntimeCore,
     app: &mut dyn AppDriver,
@@ -324,7 +324,7 @@ pub(crate) fn wheel_core(rt: &mut RuntimeCore, input: WheelInput) -> WheelOutcom
 
 /// Converts browser `WheelEvent.DOM_DELTA_PAGE` page counts (positive moving content right and
 /// down) into window points, matching Chromium's 0.875 page fraction and Shift-axis turn.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn wheel_page_delta(rt: &RuntimeCore, dx_pages: f32, dy_pages: f32, shift: bool) -> (f32, f32) {
     const PAGE_FRACTION: f32 = 0.875;
     let (w, h) = rt.window_viewport();
@@ -339,7 +339,7 @@ pub(crate) fn wheel_page_delta(rt: &RuntimeCore, dx_pages: f32, dy_pages: f32, s
 /// policies: Ctrl+wheel only pinches outside document mode (unclaimed Ctrl+wheel stays with
 /// browser zoom), and `fit_height` canvases leave vertical wheel to the page.
 /// Returns `(redraw, sync_wheel_used)`.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn web_wheel(
     rt: &mut RuntimeCore,
     dx: f32,
@@ -473,7 +473,7 @@ pub(crate) fn ime_sync_state(rt: &mut RuntimeCore) -> (bool, Option<[f32; 4]>) {
 
 /// Releases held keys, cancels active pointer/drag capture, finishes open IME composition,
 /// and clears host modifier/control-click tracking when a host hides without a blur.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn hide_reset(
     rt: &mut RuntimeCore,
     mods: &mut ModifiersState,
@@ -490,7 +490,7 @@ pub(crate) fn hide_reset(
 /// When `only_if_captured` is true (e.g. `lostpointercapture`, which also fires after a
 /// normal `pointerup`), does nothing if no pointer capture is currently held, so hover is
 /// preserved. Returns whether anything was cancelled and needs a frame.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn pointer_cancel(
     rt: &mut RuntimeCore,
     control_click: &mut bool,

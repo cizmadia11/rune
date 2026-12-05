@@ -8,12 +8,11 @@ use super::*;
 #[cfg(test)]
 use crate::file_dialog::FileDialogResult;
 use crate::file_dialog::{FileDialogError, FileDialogKind, FileDialogOptions};
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::popup_menu::Show;
 use crate::popup_menu::{PopupMenu, PopupMenuError};
 use crate::{MagnifyEvent, PhysicalInput, PointerButton, RotateEvent, WheelEvent};
 
-#[allow(dead_code)]
 impl<S: 'static> Runtime<S> {
     // ── Pointer & secondary ────────────────────────────────────────────────────────────────────
 
@@ -23,23 +22,22 @@ impl<S: 'static> Runtime<S> {
         core.pointer_move(&app, x, y);
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn observe_pointer(&mut self, x: f32, y: f32) -> bool {
         let (core, app) = self.split_mut();
         core.observe_pointer(&app, x, y)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn pointer_captured(&self) -> bool { self.core().pointer_captured() }
-    #[inline(always)]
-    pub(crate) fn set_window_pixels(&mut self, pixels: Option<(i32, i32)>) { self.core_mut().set_window_pixels(pixels); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn window_moved(&mut self, dx: f32, dy: f32) { self.core_mut().window_moved(dx, dy); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn cancel_pointer(&mut self) { self.core_mut().cancel_pointer(); }
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn disarm_drag_out(&mut self) { self.core_mut().disarm_drag_out(); }
 
     #[inline(always)]
     pub fn pointer_down(&mut self, x: f32, y: f32) {
@@ -53,7 +51,7 @@ impl<S: 'static> Runtime<S> {
         core.pointer_up(&app, x, y);
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn pointer_release_lost(&mut self, x: f32, y: f32) {
         let (core, app) = self.split_mut();
@@ -81,12 +79,6 @@ impl<S: 'static> Runtime<S> {
 
     #[inline(always)]
     pub fn secondary_down(&mut self, x: f32, y: f32) { self.core_mut().secondary_down(x, y); }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn secondary_claim(&self) -> &'static str { self.core().secondary_claim() }
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn secondary_abandon(&mut self) { self.core_mut().secondary_abandon(); }
     #[inline(always)]
     pub fn secondary_up(&mut self, x: f32, y: f32) {
         let (core, app) = self.split_mut();
@@ -103,6 +95,7 @@ impl<S: 'static> Runtime<S> {
     pub fn rotate_event(&mut self, ev: RotateEvent) { self.core_mut().rotate_event(ev); }
     #[inline(always)]
     pub fn smart_magnify(&mut self, x: f32, y: f32) { self.core_mut().smart_magnify(x, y); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn pinch_wheel(&mut self, x: f32, y: f32, dy: f32) -> bool { self.core_mut().pinch_wheel(x, y, dy) }
     #[inline(always)]
@@ -120,8 +113,7 @@ impl<S: 'static> Runtime<S> {
         let (core, mut app) = self.split_mut();
         core.key_up(&mut app, ev)
     }
-    #[inline(always)]
-    pub(crate) fn hears_wheel(&self) -> bool { self.core().hears_wheel() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn wants_key_up(&self) -> bool { self.core().wants_key_up() }
 
@@ -141,11 +133,6 @@ impl<S: 'static> Runtime<S> {
     pub fn wheel_ended(&mut self) { self.core_mut().wheel_ended(); }
     #[inline(always)]
     pub fn fling_xy(&mut self, x: f32, y: f32, vx: f32, vy: f32) { self.core_mut().fling_xy(x, y, vx, vy); }
-    #[cfg(target_os = "windows")]
-    #[inline(always)]
-    pub(crate) fn windows_wheel_points(&self, delta: winit::event::MouseScrollDelta, shift: bool) -> f32 {
-        self.core().windows_wheel_points(delta, shift)
-    }
     #[inline(always)]
     pub fn scroll_at_bottom(&self, key: &str) -> Option<bool> { self.core().scroll_at_bottom(key) }
 
@@ -163,6 +150,7 @@ impl<S: 'static> Runtime<S> {
     pub fn paste(&mut self, text: impl Into<String>) { self.core_mut().paste(text.into()); }
     #[inline(always)]
     pub fn paste_content(&mut self, content: crate::ClipboardContent) { self.core_mut().paste_content(content); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn accepts_paste(&self) -> bool { self.core().accepts_paste() }
     #[cfg(test)]
@@ -186,22 +174,25 @@ impl<S: 'static> Runtime<S> {
 
     #[inline(always)]
     pub fn physical_input(&mut self, event: PhysicalInput) { self.core_mut().physical_input(event); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn physical_key_input(&mut self, event: PhysicalInput, key: KeyEvent, base: Option<char>) {
         let (core, mut app) = self.split_mut();
         core.physical_key_input(&mut app, event, key, base);
     }
-    #[cfg_attr(any(target_os = "windows", target_os = "ios", target_os = "android"), allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn physical_with_fallback(&mut self, event: PhysicalInput, key: Option<KeyEvent>) -> bool {
         let (core, mut app) = self.split_mut();
         core.physical_with_fallback(&mut app, event, key)
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn physical_then(&mut self, event: PhysicalInput, key: Option<KeyEvent>, base: Option<char>, unhandled: Option<Unhandled>) -> bool {
         let (core, mut app) = self.split_mut();
         core.physical_then(&mut app, event, key, base, unhandled)
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn physical_observation(&mut self, event: PhysicalInput) -> bool {
         let (core, mut app) = self.split_mut();
@@ -225,16 +216,20 @@ impl<S: 'static> Runtime<S> {
     #[inline(always)]
     pub fn drop_rejected_hovered(&self) -> Option<String> { self.core().drop_rejected_hovered() }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn take_drag_out(&mut self) -> Option<crate::drag_out::DragOutStart> { self.core_mut().take_drag_out() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn drag_end_sink(&self) -> crate::drag_out::DragEnds { self.core().drag_end_sink() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn drag_ends_pending(&self) -> bool { self.core().drag_ends_pending() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_os_drag(&mut self, supported: bool) { self.core_mut().set_os_drag(supported); }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(test, target_os = "macos"))]
     #[inline(always)]
     pub(crate) fn set_native_help(&mut self, on: bool) { self.core_mut().set_native_help(on); }
     #[inline(always)]
@@ -257,20 +252,9 @@ impl<S: 'static> Runtime<S> {
     pub(crate) fn headless_chrome(&mut self, chrome: crate::Chrome, titlebar: Option<crate::Titlebar>, borderless: bool) -> crate::Chrome {
         self.core_mut().headless_chrome(chrome, titlebar, borderless)
     }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn take_toggle_maximized(&mut self) -> bool { self.core_mut().take_toggle_maximized() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn take_toggle_full_screen(&mut self) -> bool { self.core_mut().take_toggle_full_screen() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn take_window_menu(&mut self) -> Option<WindowMenu> { self.core_mut().take_window_menu() }
-    #[inline(always)]
-    pub(crate) fn titlebar_set(&self) -> crate::titlebar::TitlebarSet { self.core().titlebar_set() }
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    #[inline(always)]
-    pub(crate) fn take_titlebar_changed(&mut self) -> bool { self.core_mut().take_titlebar_changed() }
 
     #[inline(always)]
     pub fn popup_menu(&self) -> Option<&PopupMenu> { self.core().popup_menu() }
@@ -279,17 +263,19 @@ impl<S: 'static> Runtime<S> {
         let (core, mut app) = self.split_mut();
         core.resolve_popup(&mut app, picked)
     }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn take_popup(&mut self) -> Option<Option<Show>> { self.core_mut().take_popup() }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn popup_waits_for_layout(&self) -> bool { self.core().popup_waits_for_layout() }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn cancel_popups(&mut self) {
         let (core, mut app) = self.split_mut();
         core.cancel_popups(&mut app);
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn open_popup_headless(&mut self) {
         let (core, mut app) = self.split_mut();
@@ -312,8 +298,10 @@ impl<S: 'static> Runtime<S> {
     pub(crate) fn answer_file_dialog(&mut self, id: u64, result: FileDialogResult) {
         self.core_mut().answer_file_dialog(id, result);
     }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn refuse_file_dialog(&mut self, why: &str) { self.core_mut().refuse_file_dialog(why); }
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn cancel_file_dialogs(&mut self) {
         let (core, mut app) = self.split_mut();
@@ -335,7 +323,7 @@ impl<S: 'static> Runtime<S> {
         let (core, app) = self.split();
         core.selection(&app)
     }
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn copy_text(&self) -> Option<String> {
         let (core, app) = self.split();

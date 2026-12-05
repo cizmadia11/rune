@@ -1,7 +1,6 @@
 //! The arithmetic behind the browser shell: the canvas's size in device pixels, when a resize
 //! needs the surface configured again, and the band a page's canvas covers. Kept out of
 //! `platform/web.rs`, which only builds on `wasm32`, so the tests run headless.
-#![cfg_attr(not(test), allow(dead_code))]
 
 /// The canvas's size in device pixels. `css` is the canvas's CSS box and `reported` what winit
 /// reported for it. A canvas reports pixels, but an emulated device scale reports CSS pixels, so

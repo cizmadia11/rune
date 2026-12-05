@@ -41,9 +41,9 @@ pub(crate) struct MaterialDraw {
     pub opacity: f32,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl MaterialDraw {
     /// The native view's frame (x, y, width, height from the top left) and corner radius, in points.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn points(&self, scale: f32) -> ([f64; 4], f64) {
         let s = f64::from(scale.max(1e-3));
         (self.rect.map(|v| f64::from(v) / s), f64::from(self.radius) / s)
@@ -53,7 +53,7 @@ impl MaterialDraw {
 /// Which existing view each draw takes: the view that showed the same element, else a free view
 /// of the same material, else none (the caller makes one). `views` holds each view's material
 /// and the element it showed last; `draws` each draw's material and element.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn assign(views: &[(SystemMaterial, Option<NodeId>)], draws: &[(SystemMaterial, NodeId)]) -> Vec<Option<usize>> {
     let mut taken = vec![false; views.len()];
     let mut out = vec![None; draws.len()];
@@ -75,7 +75,7 @@ pub(crate) fn assign(views: &[(SystemMaterial, Option<NodeId>)], draws: &[(Syste
 
 /// The Metal layer's `presentsWithTransaction`, which native materials, a moving window frame
 /// and a live resize all need. One owner, so none turns it off under another.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PresentFlag {
     moving: bool,
@@ -84,9 +84,10 @@ pub(crate) struct PresentFlag {
     written: bool,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 impl PresentFlag {
     /// Whether the layer presents with transactions.
+    #[cfg(target_os = "macos")]
     pub(crate) fn written(&self) -> bool {
         self.written
     }
@@ -131,6 +132,7 @@ pub(crate) fn fallback_fill(fill: Color, dark: bool) -> Color {
 /// How the shell hosts materials, from `RUNE_SYSTEM_MATERIAL`: unset for native views synced
 /// with the drawable; `legacy` forces the pre-26 `NSVisualEffectView` path; `unsynced` moves
 /// native views outside the drawable's transaction (to compare); `off` draws the fallback.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
     #[default]
@@ -140,6 +142,7 @@ pub(crate) enum Mode {
     Off,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Mode {
     pub(crate) fn parse(value: Option<&str>) -> Mode {
         match value.map(str::trim) {
@@ -150,7 +153,7 @@ impl Mode {
         }
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn from_env() -> Mode {
         Mode::parse(rune_core::env::var("RUNE_SYSTEM_MATERIAL").as_deref())
     }
