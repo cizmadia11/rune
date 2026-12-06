@@ -18,7 +18,9 @@ use crate::frame::surface_stats::SurfaceStats;
 #[cfg(all(test, target_os = "linux"))]
 use crate::frame::surface_stats::SurfaceMeter;
 use crate::render::Gpu;
-use crate::runtime::{AppDriver, Runtime, RuntimeCore};
+use crate::runtime::{AppDriver, RuntimeCore};
+#[cfg(test)]
+use crate::runtime::Runtime;
 use crate::tooling::Args;
 use crate::windows::{AnyWindowSpec, Display, WindowSpec};
 #[cfg(test)]
@@ -425,7 +427,7 @@ impl ApplicationHandler<WakeEvent> for Windows {
 /// unless an assistive client reads the window (`Runtime::covered_wake`).
 /// Uncovering settles first, so that frame builds once and paints motion where it would have
 /// ended, as Core Animation's time-based motion has by the time a covered window shows again.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn covered_step<S: 'static>(rt: &mut Runtime<S>) { rt.covered_wake(); }
 
@@ -480,15 +482,6 @@ pub(crate) fn pointer_button(button: MouseButton) -> crate::PointerButton {
         MouseButton::Back => crate::PointerButton::Back,
         MouseButton::Forward => crate::PointerButton::Forward,
         MouseButton::Other(n) => crate::PointerButton::Other(n),
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-fn gesture_phase(phase: TouchPhase) -> crate::GesturePhase {
-    match phase {
-        TouchPhase::Started => crate::GesturePhase::Began,
-        TouchPhase::Moved => crate::GesturePhase::Moved,
-        TouchPhase::Ended | TouchPhase::Cancelled => crate::GesturePhase::Ended,
     }
 }
 

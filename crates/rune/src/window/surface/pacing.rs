@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use crate::frame::surface_stats::SurfaceMeter;
 use crate::render::Gpu;
-use crate::runtime::{Runtime, RuntimeCore};
+use crate::runtime::RuntimeCore;
+#[cfg(test)]
+use crate::runtime::Runtime;
 use crate::time::Instant;
 
 /// The runtime's next timer, on the wall clock that started with the host.
@@ -25,7 +27,7 @@ fn wall_wake_deadline_core(rt: &RuntimeCore) -> Option<Instant> {
 /// poll that keeps asking steps at most once per `TIMER_FRAME` and never spins the loop.
 /// Motion's own frames (a loop's step, a video's next picture) come when due: held a frame
 /// after each poll, they'd drift later every frame and drop one every half second.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn timer_deadline<S>(rt: &Runtime<S>) -> Option<Instant> {
     timer_deadline_core(rt.core())
@@ -122,7 +124,7 @@ impl HiddenPace {
 /// Whether a timer asks for the frame after one just presented. Only a surface whose display
 /// link paces it (`next_frame` is its next tick) takes a timer due by then as a frame request;
 /// anywhere else the timer waits in `timer_deadline`, so it never turns the loop by itself.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn timer_wants_frame<S>(rt: &Runtime<S>, next_frame: Option<Instant>) -> bool {
     timer_wants_frame_core(rt.core(), next_frame)

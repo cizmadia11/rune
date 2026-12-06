@@ -20,8 +20,12 @@
 //! (`tests/macos_drag_out.rs`, and `tests/macos_overlay_drag_out.rs` for a non-activating
 //! overlay that takes input only on its hit regions).
 
-use crate::color::{Color, srgb_decode, srgb_encode};
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use crate::color::{srgb_decode, srgb_encode};
+use crate::color::Color;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -240,7 +244,7 @@ impl DragImage {
     /// Where the drag image starts, x, y, w, h in window points: `bounds` is the element's
     /// unclipped rect, and `natural` the image's size in points when [`DragImage::size`]
     /// wasn't set.
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn frame(&self, bounds: [f32; 4], press: (f32, f32), natural: (f32, f32)) -> [f32; 4] {
         let (w, h) = self.size.unwrap_or(natural);
         match self.placement {
@@ -255,7 +259,7 @@ impl DragImage {
 
     /// The image composited over an opaque `backing`, blended in linear light as the window
     /// blends. `None` if the PNG doesn't decode.
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn over(&self, backing: Color) -> Option<Self> {
         let mut rgba = crate::image::png_rgba8(&self.png).ok()?;
         let bg = [backing.r, backing.g, backing.b];
@@ -402,7 +406,7 @@ pub(crate) fn begin(window: &winit::window::Window, start: DragOutStart, snapsho
 }
 
 /// The item's own image, else the snapshot, over the item's backing colour if it has one.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn picture(item: &DragItem, snapshot: Option<DragImage>) -> Option<DragImage> {
     let picture = item.drag_image().cloned().or(snapshot)?;
     match item.backing() {
@@ -412,7 +416,7 @@ fn picture(item: &DragItem, snapshot: Option<DragImage>) -> Option<DragImage> {
 }
 
 /// The path offered as text when a file drag has no text of its own.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn path_text(path: &Path) -> String { path.to_string_lossy().into_owned() }
 
 #[cfg(test)]

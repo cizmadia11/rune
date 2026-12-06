@@ -22,7 +22,7 @@ use crate::window::state::{Cover, RestEvent};
 #[cfg(not(target_os = "macos"))]
 use crate::window::surface::RedrawEvent;
 use crate::window::surface::Win;
-use crate::window::{WakeEvent, gesture_phase, pointer_button, sync_screen_origin_core};
+use crate::window::{WakeEvent, pointer_button, sync_screen_origin_core};
 
 impl Host {
     pub(in crate::window) fn resume(&mut self, event_loop: &ActiveEventLoop) {
@@ -439,16 +439,16 @@ impl Host {
                 l.request_redraw();
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                host_events::wheel(app.rt_mut(), delta, gesture_phase(phase), scale, self.mods);
+                host_events::wheel(app.rt_mut(), delta, host_events::gesture_phase(phase), scale, self.mods);
                 l.request_redraw();
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {
-                if host_events::magnify(app.rt_mut(), delta, gesture_phase(phase)) {
+                if host_events::magnify(app.rt_mut(), delta, host_events::gesture_phase(phase)) {
                     l.request_redraw();
                 }
             }
             WindowEvent::RotationGesture { delta, phase, .. } => {
-                if host_events::rotate(app.rt_mut(), delta, gesture_phase(phase)) {
+                if host_events::rotate(app.rt_mut(), delta, host_events::gesture_phase(phase)) {
                     l.request_redraw();
                 }
             }
