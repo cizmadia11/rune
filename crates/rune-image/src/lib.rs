@@ -486,8 +486,8 @@ fn svg_tree(bytes: &[u8]) -> Result<resvg::usvg::Tree, ImageError> {
     if bytes.len() > MAX_BYTES { return Err(ImageError("SVG is too large".into())); }
     let unzipped;
     let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
-        unzipped = usvg::decompress_svgz(bytes).map_err(|e| ImageError(format!("SVG: {e}")))?;
-        if unzipped.len() > MAX_BYTES { return Err(ImageError("SVG is too large".into())); }
+        let mut decoder = flate2::read::GzDecoder::new(bytes);
+        unzipped = read_svgz(&mut decoder, MAX_BYTES)?;
         unzipped.as_slice()
     } else {
         bytes
@@ -497,6 +497,20 @@ fn svg_tree(bytes: &[u8]) -> Result<resvg::usvg::Tree, ImageError> {
         return Err(ImageError(format!("SVG exceeds maximum nesting depth of {MAX_SVG_DEPTH}")));
     }
     usvg::Tree::from_str(text, &svg_options()).map_err(|e| ImageError(format!("SVG: {e}")))
+}
+
+#[cfg(feature = "svg")]
+fn read_svgz(reader: &mut impl std::io::Read, max_bytes: usize) -> Result<Vec<u8>, ImageError> {
+    use std::io::Read as _;
+
+    let bad_gzip = |_| ImageError("SVG: malformed gzip data".into());
+    let mut decoded = Vec::new();
+    reader.take(max_bytes as u64).read_to_end(&mut decoded).map_err(bad_gzip)?;
+    // Read only enough to distinguish EOF (including a validated gzip trailer) from more output.
+    if decoded.len() == max_bytes && reader.read(&mut [0]).map_err(bad_gzip)? != 0 {
+        return Err(ImageError("SVG is too large".into()));
+    }
+    Ok(decoded)
 }
 
 /// Iterative byte scan for open XML element depth, run before `roxmltree` so deeply nested input

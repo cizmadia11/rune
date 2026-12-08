@@ -305,15 +305,8 @@ unsafe fn picture(t: &IMFMediaType) -> Result<Picture, String> {
         }
         let mut area = MFVideoArea::default();
         let bytes = std::slice::from_raw_parts_mut((&raw mut area).cast::<u8>(), size_of::<MFVideoArea>());
-        let crop = match t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None) {
-            Ok(()) if area.Area.cx > 0 && area.Area.cy > 0 => {
-                let (x, y) = (area.OffsetX.value.max(0) as u32 & !1, area.OffsetY.value.max(0) as u32 & !1);
-                let w = (area.Area.cx as u32).min(coded.0 - x) & !1;
-                let h = (area.Area.cy as u32).min(coded.1 - y) & !1;
-                (x, y, w.max(2), h.max(2))
-            }
-            _ => (0, 0, coded.0 & !1, coded.1 & !1),
-        };
+        let aperture = t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None).ok().map(|()| area);
+        let crop = nv12_crop(coded, aperture);
         let full = t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).is_ok_and(|r| r == MFNominalRange_0_255.0 as u32);
         // Unknown matrices follow the picture's size, as browsers do: SD is BT.601.
         let matrix = match t.GetUINT32(&MF_MT_YUV_MATRIX).map(|m| m as i32) {
@@ -338,6 +331,25 @@ unsafe fn picture(t: &IMFMediaType) -> Result<Picture, String> {
         })
     }
 }
+
+fn nv12_crop(coded: (u32, u32), aperture: Option<MFVideoArea>) -> (u32, u32, u32, u32) {
+    let full = (0, 0, coded.0 & !1, coded.1 & !1);
+    match aperture {
+        Some(area) if area.Area.cx > 0 && area.Area.cy > 0 => {
+            let (x, y) = (area.OffsetX.value.max(0) as u32 & !1, area.OffsetY.value.max(0) as u32 & !1);
+            let (remaining_w, remaining_h) = (coded.0.saturating_sub(x), coded.1.saturating_sub(y));
+            if remaining_w < 2 || remaining_h < 2 { return full; }
+            let w = ((area.Area.cx as u32).min(remaining_w) & !1).max(2);
+            let h = ((area.Area.cy as u32).min(remaining_h) & !1).max(2);
+            (x, y, w, h)
+        }
+        _ => full,
+    }
+}
+
+#[cfg(test)]
+#[path = "mf_tests.rs"]
+mod tests;
 
 /// `MF_MT_VIDEO_ROTATION`: the picture must turn this many degrees counter-clockwise to stand
 /// upright. As `Orient`, which maps upright coordinates (y down) to buffer coordinates.
@@ -562,45 +574,57 @@ pub(super) fn read(reader: &IMFSourceReader, stream: u32) -> Result<Read, String
 
 /// A system-memory NV12 sample as packed planes of `picture.crop`'s size.
 pub(super) fn nv12_bytes(sample: &IMFSample, picture: &Picture) -> Result<ByteFrame, String> {
-    // SAFETY: the buffer is locked for the copy and unlocked after it.
+    // SAFETY: each successful lock defines the allocation and keeps it live until we unlock.
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer().map_err(|e| e.message())?;
-        let (mut base, mut pitch, mut len) = (std::ptr::null_mut(), 0i32, 0u32);
-        let two_d = buffer.cast::<IMF2DBuffer2>().ok();
-        let locked = match &two_d {
-            Some(b) => {
-                let mut start = std::ptr::null_mut();
-                b.Lock2DSize(MF2DBuffer_LockFlags_Read, &mut base, &mut pitch, &mut start, &mut len).is_ok()
+        if let Ok(two_d) = buffer.cast::<IMF2DBuffer2>() {
+            let (mut scan, mut pitch, mut start, mut len) = (std::ptr::null_mut(), 0i32, std::ptr::null_mut(), 0u32);
+            if two_d.Lock2DSize(MF2DBuffer_LockFlags_Read, &mut scan, &mut pitch, &mut start, &mut len).is_ok() {
+                // NV12 is top-down. A negative pitch is not a supported layout for these planes.
+                let frame = copy_nv12(scan, start, len as usize, usize::try_from(pitch).unwrap_or(0), picture);
+                two_d.Unlock2D().ok();
+                return frame;
             }
-            None => false,
-        };
-        if !locked {
-            buffer.Lock(&mut base, None, Some(&mut len)).map_err(|e| e.message())?;
-            pitch = picture.coded.0 as i32;
         }
-        let pitch = pitch.unsigned_abs() as usize;
-        let (x, y, w, h) = picture.crop;
-        let (w, h, x, y) = (w as usize, h as usize, x as usize, y as usize);
-        // The luma plane's height from the buffer itself (NV12 is 1.5 planes of luma): the media
-        // type's coded height can differ from what the decoder wrote (1088 against 1080 rows), and
-        // reading chroma from there leaves the top rows without colour, a green band.
-        let rows = match len as usize * 2 / (3 * pitch.max(1)) {
-            0 => picture.coded.1 as usize,
-            rows => rows.max(y + h),
-        };
-        let mut luma = Vec::with_capacity(w * h);
-        let mut chroma = Vec::with_capacity(w * h / 2);
-        for row in y..y + h {
-            luma.extend_from_slice(std::slice::from_raw_parts(base.add(row * pitch + x), w));
-        }
-        let uv = base.add(rows * pitch);
-        for row in y / 2..(y + h) / 2 {
-            chroma.extend_from_slice(std::slice::from_raw_parts(uv.add(row * pitch + x), w));
-        }
-        match &two_d {
-            Some(b) if locked => { b.Unlock2D().ok(); }
-            _ => { buffer.Unlock().ok(); }
-        }
-        Ok(ByteFrame { width: w as u32, height: h as u32, format: picture.format, color: picture.color, planes: [luma, chroma] })
+        let (mut start, mut len) = (std::ptr::null_mut(), 0u32);
+        buffer.Lock(&mut start, None, Some(&mut len)).map_err(|e| e.message())?;
+        let frame = copy_nv12(start, start, len as usize, picture.coded.0 as usize, picture);
+        buffer.Unlock().ok();
+        frame
     }
+}
+
+/// `start..start + len` must be the locked buffer's accessible allocation. The decoder initializes
+/// the NV12 pixels in that allocation, and keeps them live and unchanged for this call.
+unsafe fn copy_nv12(scan: *const u8, start: *const u8, len: usize, pitch: usize, picture: &Picture) -> Result<ByteFrame, String> {
+    let invalid = || "the decoded NV12 sample does not fit its picture layout".to_string();
+    if start.is_null() || scan.is_null() || len > isize::MAX as usize || pitch == 0 { return Err(invalid()); }
+    let scan_offset = scan.addr().checked_sub(start.addr()).ok_or_else(invalid)?;
+    let available = len.checked_sub(scan_offset).ok_or_else(invalid)?;
+    let (x, y, w, h) = picture.crop;
+    let (x, y, width, height) = (x as usize, y as usize, w as usize, h as usize);
+    let right = x.checked_add(width).ok_or_else(invalid)?;
+    let bottom = y.checked_add(height).ok_or_else(invalid)?;
+    // Three rows per pair of luma rows. The allocation may end before the last row's padding.
+    // Use its height: the media type can give a coded height of 1088 for data with 1080 rows.
+    let rows = available.div_ceil(pitch) / 3 * 2;
+    if width == 0 || height < 2 || right > pitch || bottom > rows { return Err(invalid()); }
+    let uv = rows.checked_mul(pitch).ok_or_else(invalid)?;
+    let last = (bottom / 2 - 1).checked_mul(pitch).and_then(|n| n.checked_add(uv)).and_then(|n| n.checked_add(right));
+    if last.is_none_or(|end| end > available) { return Err(invalid()); }
+
+    let mut luma = Vec::new();
+    let mut chroma = Vec::new();
+    let pixels = width.checked_mul(height).ok_or_else(invalid)?;
+    luma.try_reserve_exact(pixels).map_err(|e| e.to_string())?;
+    chroma.try_reserve_exact(pixels / 2).map_err(|e| e.to_string())?;
+    for row in y..bottom {
+        // SAFETY: the luma rows precede `uv`; `right` is within each row and the buffer is locked.
+        luma.extend_from_slice(unsafe { std::slice::from_raw_parts(start.add(scan_offset + row * pitch + x), width) });
+    }
+    for row in y / 2..bottom / 2 {
+        // SAFETY: the final cropped chroma row's end was checked against the locked allocation.
+        chroma.extend_from_slice(unsafe { std::slice::from_raw_parts(start.add(scan_offset + uv + row * pitch + x), width) });
+    }
+    Ok(ByteFrame { width: w, height: h, format: picture.format, color: picture.color, planes: [luma, chroma] })
 }

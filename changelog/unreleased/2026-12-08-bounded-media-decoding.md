@@ -1,0 +1,1 @@
+- Windows video checks decoded NV12 row bounds before copying pixels, and SVGZ decoding stops at the expanded size limit.
