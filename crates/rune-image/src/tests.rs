@@ -173,6 +173,17 @@ fn a_decoder_panic_fails_its_image_and_the_worker_goes_on() {
 
 #[cfg(feature = "svg")]
 #[test]
+fn svgz_reads_only_through_the_size_limit() {
+    let artwork = b"<svg><rect width='4' height='2'/></svg>";
+    let mut decoded = std::io::Cursor::new(artwork);
+    assert_eq!(read_svgz(&mut decoded, artwork.len()).unwrap(), artwork);
+    decoded.set_position(0);
+    assert!(read_svgz(&mut decoded, 20).is_err());
+    assert_eq!(decoded.position(), 21);
+}
+
+#[cfg(feature = "svg")]
+#[test]
 fn svg_rasterizes_at_the_requested_device_size_from_bytes_mime_files_and_svgz() {
     const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8" viewBox="0 0 16 8"><rect width="8" height="8" fill="#ff0000"/></svg>"##;
     let crc = |data: &[u8]| !data.iter().fold(!0u32, |c, &b| (0..8).fold(c ^ b as u32, |c, _| (c >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(c & 1))));
