@@ -613,7 +613,11 @@ impl RuntimeCore {
     /// Queues `on_layout`, or `on_screen_layout` when `screen`, for rects that moved; true when
     /// it queued any.
     fn report_rects(&mut self, quiet: bool, screen: bool) -> bool {
+        // Take the old rects even when the last handler left: a reattached handler gets
+        // its first report even if its element stayed put.
         let last = self.commit.take_layout_fired(screen);
+        let watched = if screen { self.tree.has_screen_layout_handler } else { self.tree.has_layout_handler };
+        if !watched { return false; }
         // On screen, the view's points are the window's over its zoom.
         let ((ox, oy), k) = if screen { (self.host.window_origin(), self.host.zoom()) } else { ((0.0, 0.0), 1.0) };
         let mut fired = HashMap::with_capacity_and_hasher(last.len(), Default::default());
@@ -749,6 +753,7 @@ mod tests {
         for (enabled, count) in [(true, 1), (false, 1), (true, 2)] {
             rt.update(|s, _| s.0 = enabled);
             for _ in 0..3 { rt.frame(0.0); }
+            assert_eq!((rt.tree.has_layout_handler, rt.tree.has_screen_layout_handler), (enabled, enabled));
             assert_eq!(rt.state.1.local.len(), count);
             assert_eq!(rt.state.1.screen.len(), count);
         }

@@ -599,6 +599,8 @@ pub(crate) struct TreeState {
     pub(in crate::runtime) built: bool,
     /// Whether this runtime has an attached playground (`hooks.playground.is_some()`).
     pub(crate) has_playground: bool,
+    pub(in crate::runtime) has_layout_handler: bool,
+    pub(in crate::runtime) has_screen_layout_handler: bool,
     pub(in crate::runtime) exit_mask: exit_mask::Mask,
     key_index: key_index::KeyIndex,
 }
@@ -620,6 +622,8 @@ impl TreeState {
             has_key_up: false,
             built: false,
             has_playground: false,
+            has_layout_handler: false,
+            has_screen_layout_handler: false,
             node_index: NodeIndex::default(),
             path_ids: HashMap::default(),
             spare_nodes: Vec::new(),

@@ -13,7 +13,7 @@ fn list_tab_remeasures_the_field_without_editing_its_text() {
         let style = TextStyle::new(16.0, 400.0).mono().lh(24.0);
         // The first indent takes 23 points, the next 46.
         let width = crate::text::advance(&edit.text, style) + 30.0;
-        col().child(text_input(edit, style).key("measured").w(width).on_edit(|s: &mut TextEdit| s))
+        col().child(text_input(edit, style).key("measured").label("List").w(width).on_edit(|s: &mut TextEdit| s))
     }
     let mut edit = TextEdit::new("aaaa bbbb").rich();
     edit.set_block(Block::Bullet(0));
@@ -54,13 +54,18 @@ fn changing_line_rounding_remeasures_without_reshaping() {
         col().child(if *rounded { label.rounded_lines() } else { label })
     }
     let mut rt = Runtime::new(false, view, (400.0, 300.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    let shaped = rt.text.shaped;
-    for (rounded, expected) in [(false, 22.5), (true, 23.0), (false, 22.5)] {
-        rt.update(|s, _| *s = rounded);
+    for scale in [1.0, 1.25, 2.0, 1.0] {
+        rt.set_viewport((400.0, 300.0), scale);
         rt.frame(0.0);
-        assert_eq!(measured_height(&rt), expected);
-        assert_eq!(rt.text.shaped, shaped);
+        let shaped = rt.text.shaped;
+        assert_eq!(measured_height(&rt), 22.5);
+        for rounded in [true, false] {
+            rt.update(|s, _| *s = rounded);
+            rt.frame(0.0);
+            let expected = if rounded { (22.5 * scale).ceil() / scale } else { 22.5 };
+            assert_eq!(measured_height(&rt), expected);
+            assert_eq!(rt.text.shaped, shaped);
+        }
     }
 }
 
