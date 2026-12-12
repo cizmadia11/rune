@@ -1,0 +1,1 @@
+- Changing a list item's indentation, a label's line limit or its line rounding now updates its height even when the text stays the same. Frames skip the layout callback scans for handlers the view doesn't use.

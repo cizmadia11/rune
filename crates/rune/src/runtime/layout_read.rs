@@ -613,7 +613,11 @@ impl RuntimeCore {
     /// Queues `on_layout`, or `on_screen_layout` when `screen`, for rects that moved; true when
     /// it queued any.
     fn report_rects(&mut self, quiet: bool, screen: bool) -> bool {
+        // Take the old rects even when the last handler left: a reattached handler gets
+        // its first report even if its element stayed put.
         let last = self.commit.take_layout_fired(screen);
+        let watched = if screen { self.tree.has_screen_layout_handler } else { self.tree.has_layout_handler };
+        if !watched { return false; }
         // On screen, the view's points are the window's over its zoom.
         let ((ox, oy), k) = if screen { (self.host.window_origin(), self.host.zoom()) } else { ((0.0, 0.0), 1.0) };
         let mut fired = HashMap::with_capacity_and_hasher(last.len(), Default::default());
@@ -732,5 +736,26 @@ mod tests {
         frames(&mut rt, 2);
         assert!(!rt.set_window_origin((50.0, 50.0)));
         assert_eq!(rt.state.local.len(), 1);
+    }
+
+    #[test]
+    fn restoring_layout_handlers_reports_the_same_rect_again() {
+        fn watched(s: &(bool, S), _: &mut crate::Cx<(bool, S)>) -> crate::El {
+            let card = el().key("card").size(100.0, 40.0);
+            col().child(if s.0 {
+                card.on_layout(|s: &mut (bool, S), r| s.1.local.push(r))
+                    .on_screen_layout(|s: &mut (bool, S), r| s.1.screen.push(r))
+            } else {
+                card
+            })
+        }
+        let mut rt = Runtime::new((true, S::default()), watched, (300.0, 200.0), Env::new(true, 1.0));
+        for (enabled, count) in [(true, 1), (false, 1), (true, 2)] {
+            rt.update(|s, _| s.0 = enabled);
+            for _ in 0..3 { rt.frame(0.0); }
+            assert_eq!((rt.tree.has_layout_handler, rt.tree.has_screen_layout_handler), (enabled, enabled));
+            assert_eq!(rt.state.1.local.len(), count);
+            assert_eq!(rt.state.1.screen.len(), count);
+        }
     }
 }

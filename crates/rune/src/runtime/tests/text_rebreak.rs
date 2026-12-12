@@ -2,6 +2,73 @@ use super::*;
 use parley::Layout;
 use crate::text::Ink;
 
+fn measured_height<S>(rt: &Runtime<S>) -> f32 {
+    rt.tree.nodes.iter().find(|n| n.key.as_deref() == Some("measured")).unwrap().local.h
+}
+
+#[test]
+fn list_tab_remeasures_the_field_without_editing_its_text() {
+    use crate::{Block, Key, KeyEvent, Mods, TextEdit, TextStyle, text_input};
+    fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
+        let style = TextStyle::new(16.0, 400.0).mono().lh(24.0);
+        // The first indent takes 23 points, the next 46.
+        let width = crate::text::advance(&edit.text, style) + 30.0;
+        col().child(text_input(edit, style).key("measured").label("List").w(width).on_edit(|s: &mut TextEdit| s))
+    }
+    let mut edit = TextEdit::new("aaaa bbbb").rich();
+    edit.set_block(Block::Bullet(0));
+    edit.focused = true;
+    let mut rt = Runtime::new(edit, view, (400.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let one = measured_height(&rt);
+    for (shift, level, lines) in [(false, 1, 2.0), (true, 0, 1.0)] {
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods { shift, ..Mods::default() } });
+        rt.frame(0.0);
+        assert_eq!(rt.state.active_block(), Block::Bullet(level));
+        assert_eq!(rt.state.text, "aaaa bbbb");
+        assert_eq!(measured_height(&rt), one * lines);
+    }
+}
+
+#[test]
+fn changing_line_limit_and_greedy_wrap_together_remeasures_the_label() {
+    fn view(expanded: &bool, _: &mut Cx<bool>) -> El {
+        let label = crate::text("0\n1\n2\n3\n4\n5\n6\n7\n8\n9").font(crate::TextStyle::new(14.0, 400.0).lh(24.0));
+        let label = if *expanded { label.max_lines(9).wrap_greedy() } else { label.max_lines(1) };
+        col().child(label.key("measured"))
+    }
+    let mut rt = Runtime::new(false, view, (400.0, 400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let one = measured_height(&rt);
+    for expanded in [true, false] {
+        rt.update(|s, _| *s = expanded);
+        rt.frame(0.0);
+        assert_eq!(measured_height(&rt), if expanded { one * 9.0 } else { one });
+    }
+}
+
+#[test]
+fn changing_line_rounding_remeasures_without_reshaping() {
+    fn view(rounded: &bool, _: &mut Cx<bool>) -> El {
+        let label = crate::text("one").key("measured").font(crate::TextStyle::new(14.0, 400.0).lh(22.5));
+        col().child(if *rounded { label.rounded_lines() } else { label })
+    }
+    let mut rt = Runtime::new(false, view, (400.0, 300.0), Env::new(true, 1.0));
+    for scale in [1.0, 1.25, 2.0, 1.0] {
+        rt.set_viewport((400.0, 300.0), scale);
+        rt.frame(0.0);
+        let shaped = rt.text.shaped;
+        assert_eq!(measured_height(&rt), 22.5);
+        for rounded in [true, false] {
+            rt.update(|s, _| *s = rounded);
+            rt.frame(0.0);
+            let expected = if rounded { (22.5 * scale).ceil() / scale } else { 22.5 };
+            assert_eq!(measured_height(&rt), expected);
+            assert_eq!(rt.text.shaped, shaped);
+        }
+    }
+}
+
 fn resize_view(s: &bool, _: &mut Cx<bool>) -> El {
     let para = "Paragraph text long enough to wrap over several lines as the window narrows.";
     col().w_full().children((0..3).filter(|&i| *s || i != 2).map(|i| crate::el::text(format!("{i}. {para}")).w_full().wrap().key(format!("t{i}"))))
