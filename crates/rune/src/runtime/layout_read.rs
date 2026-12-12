@@ -733,4 +733,24 @@ mod tests {
         assert!(!rt.set_window_origin((50.0, 50.0)));
         assert_eq!(rt.state.local.len(), 1);
     }
+
+    #[test]
+    fn restoring_layout_handlers_reports_the_same_rect_again() {
+        fn watched(s: &(bool, S), _: &mut crate::Cx<(bool, S)>) -> crate::El {
+            let card = el().key("card").size(100.0, 40.0);
+            col().child(if s.0 {
+                card.on_layout(|s: &mut (bool, S), r| s.1.local.push(r))
+                    .on_screen_layout(|s: &mut (bool, S), r| s.1.screen.push(r))
+            } else {
+                card
+            })
+        }
+        let mut rt = Runtime::new((true, S::default()), watched, (300.0, 200.0), Env::new(true, 1.0));
+        for (enabled, count) in [(true, 1), (false, 1), (true, 2)] {
+            rt.update(|s, _| s.0 = enabled);
+            for _ in 0..3 { rt.frame(0.0); }
+            assert_eq!(rt.state.1.local.len(), count);
+            assert_eq!(rt.state.1.screen.len(), count);
+        }
+    }
 }
