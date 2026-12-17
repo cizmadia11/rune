@@ -492,6 +492,51 @@ fn differential_flex_grid_oof_scroll_text_baselines_reorder_and_removal() {
 }
 
 #[test]
+fn grid_reuses_its_detail_box_and_refreshes_absolute_placement() {
+    let mut comp = LayoutStore::new();
+    let mut base = BaselineLayoutStore::new();
+    let root = SpecNode {
+        key: 1,
+        style: Style {
+            display: Display::Grid,
+            position: Position::Relative,
+            grid_template_columns: vec![fr(1.0), fr(1.0)],
+            size: Size { width: percent(1.0), height: length(40.0) },
+            ..Style::DEFAULT
+        },
+        leaf: None,
+        children: vec![SpecNode {
+            key: 2,
+            style: Style {
+                position: Position::Absolute,
+                grid_column: Line { start: line(2), end: line(3) },
+                inset: Rect { left: length(0.0), top: length(0.0), right: auto(), bottom: auto() },
+                size: Size { width: length(8.0), height: length(8.0) },
+                ..Style::DEFAULT
+            },
+            leaf: None,
+            children: vec![],
+        }],
+    };
+    let room = |w| Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(40.0) };
+    let mut first = None;
+    for width in [240.0, 360.0, 360.0, 240.0] {
+        let (entries, _, _) = commit_and_assert_parity(&root, room(width), &mut comp, &mut base);
+        assert_eq!(comp.box_layout(entries[1].comp_slot).x, width / 2.0);
+        let taffy::tree::DetailedLayoutInfo::Grid(grid) = &comp.slots[entries[0].comp_slot.0 as usize].grid_info else {
+            panic!("missing grid details");
+        };
+        let ptr = core::ptr::from_ref(grid.as_ref());
+        assert_eq!(*first.get_or_insert(ptr), ptr);
+        assert_eq!(comp.storage_stats().cold_aux_bytes, size_of::<taffy::DetailedGridInfo>());
+    }
+
+    // Unmount the grid and leave just its former child.
+    commit_and_assert_parity(&root.children[0], room(240.0), &mut comp, &mut base);
+    assert_eq!(comp.storage_stats().cold_aux_bytes, 0);
+}
+
+#[test]
 fn large_to_small_swap_shrinks_retained_memory_and_matches_baseline() {
     let mut comp = LayoutStore::new();
     let mut base = BaselineLayoutStore::new();

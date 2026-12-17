@@ -21,8 +21,6 @@ use taffy::{BlockContext, CacheTree, DetailedGridInfo};
 use crate::store::{BoxLayout, LayoutStore, RetainedSlot, SlotChildIter};
 use crate::style::CompactStyle;
 
-const NONE_DETAIL: DetailedLayoutInfo = DetailedLayoutInfo::None;
-
 #[inline(always)]
 fn round_dim(d: Dimension) -> Dimension {
     match d.expand() {
@@ -288,7 +286,7 @@ where
 
     #[inline(always)]
     fn get_detailed_layout_info(&self, node_id: NodeId) -> &DetailedLayoutInfo {
-        self.slot(node_id).grid_info.as_deref().unwrap_or(&NONE_DETAIL)
+        &self.slot(node_id).grid_info
     }
 }
 
@@ -397,6 +395,12 @@ where
 
     #[inline(always)]
     fn set_detailed_grid_info(&mut self, node_id: NodeId, detailed_grid_info: DetailedGridInfo) {
-        self.slot_mut(node_id).grid_info = Some(Box::new(DetailedLayoutInfo::Grid(Box::new(detailed_grid_info))));
+        // Taffy already boxes the grid. Keep that allocation across layout passes.
+        let info = &mut self.slot_mut(node_id).grid_info;
+        if let DetailedLayoutInfo::Grid(grid) = info {
+            **grid = detailed_grid_info;
+        } else {
+            *info = DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
+        }
     }
 }

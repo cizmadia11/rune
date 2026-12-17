@@ -144,7 +144,7 @@ pub(crate) struct RetainedSlot {
     pub(crate) cache: CompactCache,
     pub(crate) box_layout: BoxLayout,
     pub(crate) measure: u64,
-    pub(crate) grid_info: Option<Box<DetailedLayoutInfo>>,
+    pub(crate) grid_info: DetailedLayoutInfo,
     pub(crate) child_start: u32,
     pub(crate) child_len_and_flags: u32,
 }
@@ -161,7 +161,7 @@ impl RetainedSlot {
             cache: CompactCache::new(),
             box_layout: BoxLayout::ZERO,
             measure: 0,
-            grid_info: None,
+            grid_info: DetailedLayoutInfo::None,
             child_start: 0,
             child_len_and_flags: 0,
         }
@@ -400,7 +400,7 @@ impl LayoutStore {
                 cache: CompactCache::new(),
                 box_layout: BoxLayout::ZERO,
                 measure: measure.unwrap_or(0),
-                grid_info: None,
+                grid_info: DetailedLayoutInfo::None,
                 child_start,
                 child_len_and_flags: child_len
                     | if measure.is_some() { HAS_CTX_BIT } else { 0 }
@@ -609,8 +609,8 @@ impl LayoutStore {
             let slot = &self.slots[s as usize];
             cold_style_bytes += slot.style.heap_bytes();
             cold_cache_bytes += slot.cache.heap_bytes();
-            if slot.grid_info.is_some() {
-                cold_aux_bytes += core::mem::size_of::<DetailedLayoutInfo>() + core::mem::size_of::<DetailedGridInfo>();
+            if matches!(slot.grid_info, DetailedLayoutInfo::Grid(_)) {
+                cold_aux_bytes += core::mem::size_of::<DetailedGridInfo>();
             }
         }
         StorageStats {
