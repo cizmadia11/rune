@@ -1,0 +1,1 @@
+- **Grid layout reuses its track and placement record.** Each grid allocates one box for the record on its first layout and updates it in place on resize. The layout store’s memory estimate now counts just that box.
