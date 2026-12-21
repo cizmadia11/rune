@@ -1,4 +1,5 @@
 mod button_label;
+mod checkbox;
 mod combobox;
 mod context_menu;
 #[allow(deprecated)]

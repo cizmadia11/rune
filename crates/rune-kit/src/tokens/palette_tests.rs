@@ -153,3 +153,16 @@ fn focus_can_follow_accent_ink_or_a_custom_colour() {
     let default = Kit::from_palette_focus(seed, PaletteFocus::default());
     assert_eq!(Kit::from_palette(seed).c.border_focus, default.c.border_focus);
 }
+
+/// A switch reads as one: a light knob on a darker track, whether it's on or off.
+#[test]
+fn switch_knobs_stand_out_from_their_tracks() {
+    let kits = [Kit::neutral(false), Kit::neutral(true), red_accent(false).1, red_accent(true).1];
+    for (i, k) in kits.iter().enumerate() {
+        let off = crate::over(k.c.layer_04, k.c.page);
+        for (track, knob) in [(off, k.c.knob), (k.c.bg_accent, k.c.knob_on)] {
+            let reads = knob.luminance() > track.luminance() && contrast(knob, track) >= 1.3;
+            assert!(reads, "kit {i}: {} on {}", knob.hex(), track.hex());
+        }
+    }
+}

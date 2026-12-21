@@ -17,7 +17,8 @@ pub(crate) struct RuntimeConfig<S: 'static> {
     pub(crate) modifier_keys: bool,
     pub(crate) tab_visits_controls: bool,
     pub(crate) srgb_blend: bool,
-    pub(crate) font_smoothing: crate::FontSmoothing,
+    /// `None` until the app picks a mode, so a window can take the system's.
+    pub(crate) font_smoothing: Option<crate::FontSmoothing>,
     pub(crate) dev_stats: Option<fn() -> String>,
 }
 
@@ -37,7 +38,7 @@ impl<S: 'static> Default for RuntimeConfig<S> {
             modifier_keys: false,
             tab_visits_controls: false,
             srgb_blend: true,
-            font_smoothing: crate::FontSmoothing::default(),
+            font_smoothing: None,
             dev_stats: None,
         }
     }
@@ -108,7 +109,7 @@ impl<S: 'static> Runtime<S> {
         self.hooks.on_mods = on_mods;
         self.hooks.on_visibility = on_visibility;
         self.hooks.on_ime = on_ime;
-        self.core_mut().configure_core(modifier_keys, tab_visits_controls, srgb_blend, font_smoothing, dev_stats);
+        self.core_mut().configure_core(modifier_keys, tab_visits_controls, srgb_blend, font_smoothing.unwrap_or_default(), dev_stats);
     }
 }
 
@@ -177,7 +178,7 @@ mod tests {
         let cfg = super::RuntimeConfig::<()>::default();
         assert!(cfg.srgb_blend);
         assert!(!cfg.modifier_keys && !cfg.tab_visits_controls);
-        assert_eq!(cfg.font_smoothing, FontSmoothing::default());
+        assert_eq!(cfg.font_smoothing, None);
         assert!(cfg.on_focus.is_none() && cfg.on_mods.is_none() && cfg.on_visibility.is_none() && cfg.on_ime.is_none() && cfg.dev_stats.is_none());
     }
 }

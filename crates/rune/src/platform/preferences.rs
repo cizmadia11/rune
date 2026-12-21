@@ -125,6 +125,37 @@ pub struct SystemContrast {
     pub link: crate::Color,
 }
 
+/// How a window's text draws when its app doesn't pick: subpixel on Windows while the user has
+/// ClearType on, as GDI, WPF and browsers draw there. `None` is Rune's default for the platform.
+pub(crate) fn text_smoothing(transparent: bool) -> Option<crate::FontSmoothing> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SystemParametersInfoW,
+        };
+        let read = |setting| {
+            let mut value = 0u32;
+            // SAFETY: each of these settings writes one 32-bit value to the aligned local.
+            (unsafe { SystemParametersInfoW(setting, 0, (&raw mut value).cast(), 0) } != 0).then_some(value)
+        };
+        cleartype(transparent, [SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGTYPE, SPI_GETFONTSMOOTHINGORIENTATION].map(read))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = transparent;
+        None
+    }
+}
+
+/// Subpixel text while smoothing is on, is ClearType, and the panel's stripes run red to blue,
+/// over an opaque window: what shows through a transparent one has no one colour to blend with.
+#[cfg(target_os = "windows")]
+fn cleartype(transparent: bool, settings: [Option<u32>; 3]) -> Option<crate::FontSmoothing> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONRGB};
+    let on = settings == [Some(1), Some(FE_FONTSMOOTHINGCLEARTYPE), Some(FE_FONTSMOOTHINGORIENTATIONRGB)];
+    (on && !transparent).then_some(crate::FontSmoothing::WindfoilRgb)
+}
+
 /// The system's contrast theme, when one is on (Windows: Settings > Accessibility > Contrast
 /// themes). Read when a window opens and when Windows says its settings or colours changed.
 #[cfg(target_os = "windows")]
@@ -206,3 +237,7 @@ pub(crate) fn full_keyboard_access() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn full_keyboard_access() -> bool { true }
+
+#[cfg(all(test, target_os = "windows"))]
+#[path = "preferences_tests.rs"]
+mod tests;

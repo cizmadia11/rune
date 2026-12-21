@@ -141,7 +141,8 @@ Rune's core crate: views, layout, animation, rendering, text and the native shel
     (Windfoil's box about each subpixel, or DirectWrite's `CLEARTYPE_3x1`), and the window draws
     them with a dual-source pipeline that blends each channel by its own (`render/variant.rs`,
     `Lcd`). Layers draw them grayscale; without dual-source blending they draw as
-    `WindfoilChromium` and `DirectWrite`.
+    `WindfoilChromium` and `DirectWrite`. An opaque window on Windows whose app picks no mode
+    draws `WindfoilRgb` while the user has ClearType on for a red-to-blue panel.
   `On` and `Off` work on every OS, since they are arithmetic on outlines. Blending is separate
   (`srgb_blend`).
   `cargo run -p rune --example coretext_compare [-- --smoothing on|off]` measures

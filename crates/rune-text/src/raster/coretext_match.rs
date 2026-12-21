@@ -7,8 +7,9 @@ use super::macos::smoothing::ApplePipeline;
 /// `Tx::set_font_smoothing`, which redraws with glyphs rasterised for the new mode.
 ///
 /// The default is [`FontSmoothing::On`] on macOS and in a Mac's browser, and
-/// [`FontSmoothing::WindfoilChromium`] everywhere else (Windows, Linux, the web); every mode can be
-/// chosen on every OS. `On` and `Off` work on any OS (they are arithmetic on outlines, not calls
+/// [`FontSmoothing::WindfoilChromium`] everywhere else (Windows, Linux, the web), though on Windows
+/// an opaque window whose app picks none takes [`FontSmoothing::WindfoilRgb`] while the user has
+/// ClearType on; every mode can be chosen on every OS. `On` and `Off` work on any OS (they are arithmetic on outlines, not calls
 /// into CoreText). Either way the pipeline
 /// floors pens to CoreGraphics' subpixel steps (`quantisation_steps`), flattens curves and
 /// hints small sizes as CoreGraphics does, and draws coverage as is. Windows blend in

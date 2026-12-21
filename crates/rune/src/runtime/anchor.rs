@@ -136,6 +136,15 @@ impl Measurement<'_> {
             if nodes[i].flow == Flow::Rtl {
                 l.inset.swap(0, 2);
             }
+            // A one-line field centres its line in a box taller than it, as a native field does.
+            if let (Some(text), true) = (
+                &nodes[i].text,
+                nodes[i].input.as_ref().is_some_and(|f| f.single_line),
+            ) {
+                let slack = l.h - l.inset[1] - l.inset[3] - text.style.line_px();
+                l.inset[1] += slack.max(0.0) * 0.5;
+                l.inset[3] += slack.max(0.0) * 0.5;
+            }
             nodes[i].local = MRect::new(l.x, l.y, l.w, l.h);
             let (px, py) = nodes[i]
                 .parent

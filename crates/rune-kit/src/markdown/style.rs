@@ -101,6 +101,7 @@ pub(super) struct TaskPaint {
     pub(super) border_off: Color,
     pub(super) fill_off: Color,
     pub(super) hover: Color,
+    pub(super) hover_on: Color,
     pub(super) focus_ring: Color,
     pub(super) mark: Color,
     pub(super) check: &'static Icon,
@@ -168,6 +169,7 @@ pub(crate) struct DiagramPaint {
 impl MarkdownStyle {
     pub fn from_kit(k: &Kit) -> MarkdownStyle {
         let c = &k.c;
+        let [fill_on, border_on, hover_on, mark] = crate::controls::checkbox::on_paint(k);
         let body = TextStyle { line_height: 22.4, ..k.ty.body };
         let heading = |size, lh| TextStyle { size, weight: 600.0, line_height: lh, ..body };
         MarkdownStyle {
@@ -236,13 +238,14 @@ impl MarkdownStyle {
             highlight_current_fg: None,
             highlight_current_ring: Some((if k.dark { c.warning.icon } else { rune::oklch(0.66, 0.16, 70.0) }, 1.0)),
             task: TaskPaint {
-                fill_on: c.surface_weak,
-                border_on: c.std_border,
+                fill_on,
+                border_on,
                 border_off: c.border_weak,
                 fill_off: Color::TRANSPARENT,
                 hover: c.surface_hover,
+                hover_on,
                 focus_ring: c.border_active,
-                mark: c.std_icon,
+                mark,
                 check: k.glyph.check,
                 radius: k.radius.sm,
                 motion: k.motion.control,
@@ -371,6 +374,7 @@ impl MarkdownStyle {
         let t = &mut self.task;
         (t.size, t.radius, t.left, t.top) = (size.max(0.0), radius.max(0.0), left.max(0.0), top);
         (t.fill_on, t.border_on, t.mark, t.fill_off, t.border_off) = (fill_on, fill_on, mark, fill_off, border_off);
+        t.hover_on = t.hover;
         self
     }
     pub fn rule(mut self, c: Color) -> Self {
@@ -678,8 +682,8 @@ impl std::hash::Hash for MarkdownStyle {
             highlight_current_ring.map(|(c, w)| (c, f32_bits(w))),
         )
             .hash(state);
-        let TaskPaint { fill_on, border_on, border_off, fill_off, hover, focus_ring, mark, check, radius, motion, size, left, top } = task;
-        (fill_on, border_on, border_off, fill_off, hover, focus_ring, mark, check as *const Icon as usize, f32_bits(radius), f32_bits(motion.duration), f32_bits(motion.bounce)).hash(state);
+        let TaskPaint { fill_on, border_on, border_off, fill_off, hover, hover_on, focus_ring, mark, check, radius, motion, size, left, top } = task;
+        (fill_on, border_on, border_off, fill_off, hover, hover_on, focus_ring, mark, check as *const Icon as usize, f32_bits(radius), f32_bits(motion.duration), f32_bits(motion.bounce)).hash(state);
         (f32_bits(size), f32_bits(left), top.map(f32_bits)).hash(state);
         let DiagramPaint {
             text,

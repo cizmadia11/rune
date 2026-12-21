@@ -162,7 +162,7 @@ fn forwarded_window_spec_builders_and_map_app_configure_the_inner_app() {
         .dev_stats(stats)
         .map_app(|app| app.keep_running());
     assert!(!window.app.runtime.srgb_blend);
-    assert_eq!(window.app.runtime.font_smoothing, crate::FontSmoothing::Off);
+    assert_eq!(window.app.runtime.font_smoothing, Some(crate::FontSmoothing::Off));
     assert!(window.app.runtime.modifier_keys && window.app.runtime.tab_visits_controls);
     assert!(window.app.runtime.on_focus.is_some() && window.app.runtime.on_mods.is_some());
     assert!(window.app.runtime.on_visibility.is_some() && window.app.runtime.on_ime.is_some());

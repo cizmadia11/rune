@@ -162,11 +162,11 @@ impl<S: 'static> App<S> {
     }
 
     /// How this app's windows rasterise and place glyphs (see [`crate::FontSmoothing`]):
-    /// `On` by default on macOS and in a Mac's browser, `Off` elsewhere (CoreGraphics' pipeline
-    /// without font smoothing's dilation, as `-webkit-font-smoothing: antialiased` draws).
+    /// `On` by default on macOS and in a Mac's browser and `WindfoilChromium` elsewhere, except
+    /// that on Windows an opaque window takes `WindfoilRgb` while the user has ClearType on.
     /// `Tx::set_font_smoothing` switches it while running.
     pub fn font_smoothing(mut self, mode: crate::FontSmoothing) -> Self {
-        self.runtime.font_smoothing = mode;
+        self.runtime.font_smoothing = Some(mode);
         self
     }
 
