@@ -146,6 +146,17 @@ fn windows_text_and_ime_survive_select_copy_cut_undo_redo_and_paste() {
 
 #[cfg(windows)]
 #[test]
+fn packet_line_breaks_normalize_crlf_and_bare_cr_once() {
+    use winit::keyboard::{NativeKeyCode, PhysicalKey};
+    let packet = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+    for text in ["a\r\nb", "a\rb", "a\nb"] {
+        let ev = packet_text(packet, Some(text)).unwrap();
+        assert_eq!(ev.key, Key::Text("a\nb".into()));
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn packets_type_their_text_and_line_breaks_whatever_is_held() {
     use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
     let packet = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);

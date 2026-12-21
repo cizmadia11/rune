@@ -5,6 +5,10 @@ use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
 use crate::tokens::palette::contrast;
 use crate::{Acts, Kit, State};
 
+#[cfg(test)]
+#[path = "checkbox_tests.rs"]
+mod tests;
+
 /// A checked box's fill, border, hovered fill and mark: the accent, as a radio and a switch use,
 /// under a light mark, or the theme's dark ink on an accent too pale to carry one. A contrast
 /// theme keeps the box its own colours and shows the mark alone.
@@ -91,7 +95,7 @@ impl Checkbox {
         let [fill_on, border_on, hover_on, mark_on] = on_paint(k);
         let (fill, border, ink) = match self.state {
             State::Disabled => (c.surface_disabled, c.border_disabled, c.std_icon),
-            State::Hover if on => (hover_on, border_on, mark_on),
+            State::Hover if on => (crate::over(hover_on, fill_on), border_on, mark_on),
             State::Hover => (c.surface_hover, c.border_hover, mark_on),
             _ if on => (fill_on, border_on, mark_on),
             _ => (Color::TRANSPARENT, c.border_weak, mark_on),
@@ -113,7 +117,10 @@ impl Checkbox {
             control = control.hover(if on { hover_on } else { c.surface_hover });
         }
         let disabled = self.state == State::Disabled;
-        let mut root = row().role("checkbox").gap(12.0).center_y()
+        let mut root = row()
+            .role("checkbox")
+            .gap(12.0)
+            .center_y()
             .child(k.focus_ring_state(control, 2.0, 2.0, self.state == State::Focus).a11y_hidden());
         root = if self.indeterminate { root.checked_mixed() } else { root.checked(self.checked) };
         if let Some(d) = &self.description {

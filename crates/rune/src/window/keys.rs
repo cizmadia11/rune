@@ -69,7 +69,7 @@ fn packet_text(key: winit::keyboard::PhysicalKey, text: Option<&str>) -> Option<
     if key != PhysicalKey::Unidentified(NativeKeyCode::Unidentified) {
         return None;
     }
-    let text = text?.replace('\r', "\n");
+    let text = text?.replace("\r\n", "\n").replace('\r', "\n");
     if text.is_empty() || text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t')) {
         return None;
     }

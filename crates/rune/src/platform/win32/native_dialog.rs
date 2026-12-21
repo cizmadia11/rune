@@ -14,6 +14,12 @@ thread_local! {
 /// A window's one native dialog, until dropped.
 pub(crate) struct OwnerClaim(HWND);
 
+/// Hold a shared borrow so an unexpected claim in an idle turn fails the test.
+#[cfg(test)]
+pub(crate) fn with_borrowed_owners(f: impl FnOnce()) {
+    OWNERS.with_borrow(|_| f());
+}
+
 impl Drop for OwnerClaim {
     fn drop(&mut self) {
         OWNERS

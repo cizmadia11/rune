@@ -20,12 +20,15 @@ use crate::runtime::Waker;
 
 #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
 mod portal;
-#[cfg(any(all(feature = "native-file-dialog", target_os = "linux"), all(test, unix)))]
+#[cfg(any(
+    all(feature = "native-file-dialog", target_os = "linux"),
+    all(test, unix)
+))]
 mod portal_format;
 #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
-pub(crate) use portal::window_focus;
-#[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
 use portal::show as native;
+#[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
+pub(crate) use portal::window_focus;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileDialogOptions {
@@ -36,17 +39,31 @@ pub struct FileDialogOptions {
 }
 impl FileDialogOptions {
     pub fn filter(mut self, name: impl Into<String>, extensions: &[&str]) -> Self {
-        self.filters.push((name.into(), extensions.iter().map(|s| (*s).into()).collect())); self
+        self.filters.push((
+            name.into(),
+            extensions.iter().map(|s| (*s).into()).collect(),
+        ));
+        self
     }
 }
 
 /// Which dialog: Open picks an existing file, Save names a file to write, Folder picks an
 /// existing folder (its options' filters and file name don't apply).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FileDialogKind { Open, Save, Folder }
+pub enum FileDialogKind {
+    Open,
+    Save,
+    Folder,
+}
 
 impl FileDialogKind {
-    fn name(self) -> &'static str { match self { Self::Open => "open", Self::Save => "save", Self::Folder => "folder" } }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Save => "save",
+            Self::Folder => "folder",
+        }
+    }
 }
 
 /// Expected request and its response. `None` is cancellation, not a missing fixture.
@@ -67,7 +84,9 @@ enum Backend {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDialogError(pub String);
 impl std::fmt::Display for FileDialogError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 impl std::error::Error for FileDialogError {}
 
@@ -78,26 +97,48 @@ impl FileDialogs {
     /// `pollster::block_on`) deadlocks Cocoa's dialog presentation. On Linux, `open` and
     /// `save` return an error when the desktop has no XDG portal FileChooser.
     #[cfg(feature = "native-file-dialog")]
-    pub fn native() -> Self { Self(Backend::Native) }
-    pub fn scripted(responses: impl IntoIterator<Item = ScriptedFileDialog>) -> Self {
-        Self(Backend::Scripted(Arc::new(Mutex::new(responses.into_iter().collect()))))
+    pub fn native() -> Self {
+        Self(Backend::Native)
     }
-    pub async fn open(&self, options: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
+    pub fn scripted(responses: impl IntoIterator<Item = ScriptedFileDialog>) -> Self {
+        Self(Backend::Scripted(Arc::new(Mutex::new(
+            responses.into_iter().collect(),
+        ))))
+    }
+    pub async fn open(
+        &self,
+        options: FileDialogOptions,
+    ) -> Result<Option<PathBuf>, FileDialogError> {
         self.show(FileDialogKind::Open, options).await
     }
-    pub async fn save(&self, options: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
+    pub async fn save(
+        &self,
+        options: FileDialogOptions,
+    ) -> Result<Option<PathBuf>, FileDialogError> {
         self.show(FileDialogKind::Save, options).await
     }
-    pub async fn open_folder(&self, options: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
+    pub async fn open_folder(
+        &self,
+        options: FileDialogOptions,
+    ) -> Result<Option<PathBuf>, FileDialogError> {
         self.show(FileDialogKind::Folder, options).await
     }
-    async fn show(&self, kind: FileDialogKind, options: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
+    async fn show(
+        &self,
+        kind: FileDialogKind,
+        options: FileDialogOptions,
+    ) -> Result<Option<PathBuf>, FileDialogError> {
         match &self.0 {
             Backend::Scripted(responses) => {
                 let mut responses = responses.lock().unwrap();
-                let response = responses.front().ok_or_else(|| FileDialogError("file dialog fixture exhausted".into()))?;
+                let response = responses
+                    .front()
+                    .ok_or_else(|| FileDialogError("file dialog fixture exhausted".into()))?;
                 if response.kind != kind {
-                    return Err(FileDialogError(format!("expected {:?} dialog, received {kind:?}", response.kind)));
+                    return Err(FileDialogError(format!(
+                        "expected {:?} dialog, received {kind:?}",
+                        response.kind
+                    )));
                 }
                 let _ = options;
                 Ok(responses.pop_front().unwrap().path)
@@ -108,21 +149,42 @@ impl FileDialogs {
     }
 }
 
-#[cfg(all(feature = "native-file-dialog", any(target_os = "macos", target_os = "windows")))]
-async fn native(kind: FileDialogKind, options: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
+#[cfg(all(
+    feature = "native-file-dialog",
+    any(target_os = "macos", target_os = "windows")
+))]
+async fn native(
+    kind: FileDialogKind,
+    options: FileDialogOptions,
+) -> Result<Option<PathBuf>, FileDialogError> {
     rfd_show(rfd_dialog(options), kind).await
 }
-#[cfg(all(feature = "native-file-dialog", any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(
+    feature = "native-file-dialog",
+    any(target_os = "macos", target_os = "windows")
+))]
 fn rfd_dialog(options: FileDialogOptions) -> rfd::AsyncFileDialog {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(options.title);
-    if let Some(directory) = options.directory { dialog = dialog.set_directory(directory); }
-    if let Some(file_name) = options.file_name { dialog = dialog.set_file_name(file_name); }
-    for (name, extensions) in options.filters { dialog = dialog.add_filter(name, &extensions); }
+    if let Some(directory) = options.directory {
+        dialog = dialog.set_directory(directory);
+    }
+    if let Some(file_name) = options.file_name {
+        dialog = dialog.set_file_name(file_name);
+    }
+    for (name, extensions) in options.filters {
+        dialog = dialog.add_filter(name, &extensions);
+    }
     dialog
 }
 /// Calling this starts the dialog (on macOS, a sheet over the parent); awaiting reads it.
-#[cfg(all(feature = "native-file-dialog", any(target_os = "macos", target_os = "windows")))]
-fn rfd_show(dialog: rfd::AsyncFileDialog, kind: FileDialogKind) -> impl Future<Output = Result<Option<PathBuf>, FileDialogError>> {
+#[cfg(all(
+    feature = "native-file-dialog",
+    any(target_os = "macos", target_os = "windows")
+))]
+fn rfd_show(
+    dialog: rfd::AsyncFileDialog,
+    kind: FileDialogKind,
+) -> impl Future<Output = Result<Option<PathBuf>, FileDialogError>> {
     let file: Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>> = match kind {
         FileDialogKind::Open => Box::pin(dialog.pick_file()),
         FileDialogKind::Save => Box::pin(dialog.save_file()),
@@ -130,9 +192,17 @@ fn rfd_show(dialog: rfd::AsyncFileDialog, kind: FileDialogKind) -> impl Future<O
     };
     async move { Ok(file.await.map(|file| file.path().to_path_buf())) }
 }
-#[cfg(all(feature = "native-file-dialog", not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
-async fn native(_: FileDialogKind, _: FileDialogOptions) -> Result<Option<PathBuf>, FileDialogError> {
-    Err(FileDialogError("native file dialogs aren't supported on this platform".into()))
+#[cfg(all(
+    feature = "native-file-dialog",
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
+))]
+async fn native(
+    _: FileDialogKind,
+    _: FileDialogOptions,
+) -> Result<Option<PathBuf>, FileDialogError> {
+    Err(FileDialogError(
+        "native file dialogs aren't supported on this platform".into(),
+    ))
 }
 
 /// What a [`Tx::open_file`], [`Tx::save_file`] or [`Tx::open_folder`] callback gets: the chosen path, `Ok(None)`
@@ -152,13 +222,17 @@ pub(crate) struct Request {
 pub(crate) struct Call(Rc<RefCell<Option<Request>>>);
 
 impl Call {
-    pub(crate) fn take(&self) -> Option<Request> { self.0.borrow_mut().take() }
+    pub(crate) fn take(&self) -> Option<Request> {
+        self.0.borrow_mut().take()
+    }
 }
 
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let request = self.0.borrow();
-        f.debug_tuple("FileDialogCall").field(&request.as_ref().map(|r| (r.kind, &r.options))).finish()
+        f.debug_tuple("FileDialogCall")
+            .field(&request.as_ref().map(|r| (r.kind, &r.options)))
+            .finish()
     }
 }
 
@@ -191,19 +265,27 @@ impl DialogState {
         }
     }
 
-    pub(crate) fn is_open(&self) -> bool { !matches!(self, DialogState::Closed) }
+    pub(crate) fn is_open(&self) -> bool {
+        !matches!(self, DialogState::Closed)
+    }
 
     /// The host takes a requested dialog to show; nothing while one shows.
     pub(crate) fn show(&mut self) -> Option<&Pending> {
-        let DialogState::Requested(_) = self else { return None };
-        let DialogState::Requested(p) = std::mem::take(self) else { unreachable!() };
+        let DialogState::Requested(_) = self else {
+            return None;
+        };
+        let DialogState::Requested(p) = std::mem::take(self) else {
+            unreachable!()
+        };
         *self = DialogState::Showing(p);
         self.pending()
     }
 
     /// Dialog `id` was answered: it closes, if it's the one open.
     pub(crate) fn answered(&mut self, id: u64) {
-        if self.pending().is_some_and(|p| p.id == id) { *self = DialogState::Closed; }
+        if self.pending().is_some_and(|p| p.id == id) {
+            *self = DialogState::Closed;
+        }
     }
 
     /// Closes whatever is open, for its `None` answer.
@@ -218,10 +300,19 @@ impl DialogState {
 impl Pending {
     pub(crate) fn to_json(&self) -> serde_json::Value {
         let o = &self.options;
-        let filters: Vec<_> = o.filters.iter().map(|(name, ext)| serde_json::json!({ "name": name, "extensions": ext })).collect();
-        let mut v = serde_json::json!({ "kind": self.kind.name(), "title": o.title, "filters": filters });
-        if let Some(dir) = &o.directory { v["directory"] = dir.display().to_string().into(); }
-        if let Some(name) = &o.file_name { v["fileName"] = name.clone().into(); }
+        let filters: Vec<_> = o
+            .filters
+            .iter()
+            .map(|(name, ext)| serde_json::json!({ "name": name, "extensions": ext }))
+            .collect();
+        let mut v =
+            serde_json::json!({ "kind": self.kind.name(), "title": o.title, "filters": filters });
+        if let Some(dir) = &o.directory {
+            v["directory"] = dir.display().to_string().into();
+        }
+        if let Some(name) = &o.file_name {
+            v["fileName"] = name.clone().into();
+        }
         v
     }
 }
@@ -246,28 +337,52 @@ impl Tx {
     ///     });
     /// })
     /// ```
-    pub fn open_file<S: 'static>(&mut self, options: FileDialogOptions, on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static) {
+    pub fn open_file<S: 'static>(
+        &mut self,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static,
+    ) {
         self.file_dialog(FileDialogKind::Open, options, on_answer);
     }
 
     /// [`Tx::open_file`] for a Save dialog: the path to write, which may not exist yet.
-    pub fn save_file<S: 'static>(&mut self, options: FileDialogOptions, on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static) {
+    pub fn save_file<S: 'static>(
+        &mut self,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static,
+    ) {
         self.file_dialog(FileDialogKind::Save, options, on_answer);
     }
 
     /// [`Tx::open_file`] for a folder: an Open dialog that picks an existing folder, as an app
     /// opening a project or choosing where exports go. `options`' title and directory apply;
     /// its filters and file name don't. A script answers it as it does a file dialog.
-    pub fn open_folder<S: 'static>(&mut self, options: FileDialogOptions, on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static) {
+    pub fn open_folder<S: 'static>(
+        &mut self,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static,
+    ) {
         self.file_dialog(FileDialogKind::Folder, options, on_answer);
     }
 
-    fn file_dialog<S: 'static>(&mut self, kind: FileDialogKind, options: FileDialogOptions, on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static) {
+    fn file_dialog<S: 'static>(
+        &mut self,
+        kind: FileDialogKind,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static,
+    ) {
         let on_answer: AnswerFn = Box::new(move |s, result, tx| {
             // None once the playground has dropped the stage that asked.
-            if let Some(s) = s.cast::<S>() { on_answer(s, result, tx); }
+            if let Some(s) = s.cast::<S>() {
+                on_answer(s, result, tx);
+            }
         });
-        self.file_dialogs.push(Call(Rc::new(RefCell::new(Some(Request { kind, options, on_answer })))));
+        self.file_dialogs
+            .push(Call(Rc::new(RefCell::new(Some(Request {
+                kind,
+                options,
+                on_answer,
+            })))));
     }
 }
 
@@ -285,8 +400,12 @@ pub(crate) struct Presenter {
 
 struct Wake(Waker);
 impl std::task::Wake for Wake {
-    fn wake(self: Arc<Self>) { (self.0)() }
-    fn wake_by_ref(self: &Arc<Self>) { (self.0)() }
+    fn wake(self: Arc<Self>) {
+        (self.0)()
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        (self.0)()
+    }
 }
 
 impl Presenter {
@@ -301,8 +420,12 @@ impl Presenter {
 
     /// Queues the answer of a dialog that closed. True when one did.
     pub(crate) fn answer_core(&mut self, rt: &mut crate::runtime::RuntimeCore) -> bool {
-        let Some((id, future)) = &mut self.showing else { return false };
-        let Poll::Ready(result) = future.as_mut().poll(&mut Context::from_waker(&self.wake)) else { return false };
+        let Some((id, future)) = &mut self.showing else {
+            return false;
+        };
+        let Poll::Ready(result) = future.as_mut().poll(&mut Context::from_waker(&self.wake)) else {
+            return false;
+        };
         let id = *id;
         self.showing = None;
         #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
@@ -316,16 +439,26 @@ impl Presenter {
     /// Shows the runtime's dialog over `window`, starting it before this returns, so nothing
     /// blocks the event loop. A dialog asked for while the window is hidden waits for it to
     /// show, and on Windows for a Print dialog over it to close. True when an answer was queued.
-    pub(crate) fn open_core(&mut self, rt: &mut crate::runtime::RuntimeCore, window: Option<&winit::window::Window>) -> bool {
-        let Some(window) = window.filter(|_| self.showing.is_none()) else { return false };
+    pub(crate) fn open_core(
+        &mut self,
+        rt: &mut crate::runtime::RuntimeCore,
+        window: Option<&winit::window::Window>,
+    ) -> bool {
+        let Some(window) = window.filter(|_| self.showing.is_none()) else {
+            return false;
+        };
         #[cfg(windows)]
         {
-            let Some(owner) = crate::platform::win32::hwnd(window) else { return false };
+            let Some(owner) = crate::platform::win32::hwnd(window) else {
+                return false;
+            };
             self.open_claimed(rt, owner, |kind, options| show_over(kind, options, window))
         }
         #[cfg(not(windows))]
         {
-            let Some((id, kind, options)) = rt.take_file_dialog() else { return false };
+            let Some((id, kind, options)) = rt.take_file_dialog() else {
+                return false;
+            };
             #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
             {
                 self.sheet_parent = crate::platform::macos::ns_window(window);
@@ -338,20 +471,39 @@ impl Presenter {
     /// Shows the runtime's dialog as `owner`'s one native dialog, or leaves it waiting while
     /// `owner` has another.
     #[cfg(windows)]
-    fn open_claimed(&mut self, rt: &mut crate::runtime::RuntimeCore, owner: windows_sys::Win32::Foundation::HWND, show: impl FnOnce(FileDialogKind, FileDialogOptions) -> DialogFuture) -> bool {
-        let Some(claim) = crate::platform::win32::native_dialog::claim(owner) else { return false };
-        let Some((id, kind, options)) = rt.take_file_dialog() else { return false };
+    fn open_claimed(
+        &mut self,
+        rt: &mut crate::runtime::RuntimeCore,
+        owner: windows_sys::Win32::Foundation::HWND,
+        show: impl FnOnce(FileDialogKind, FileDialogOptions) -> DialogFuture,
+    ) -> bool {
+        if rt.file_dialog().is_none() {
+            return false;
+        }
+        let Some(claim) = crate::platform::win32::native_dialog::claim(owner) else {
+            return false;
+        };
+        let Some((id, kind, options)) = rt.take_file_dialog() else {
+            return false;
+        };
         let dialog = show(kind, options);
-        self.showing = Some((id, Box::pin(async move {
-            let _claim = claim;
-            dialog.await
-        })));
+        self.showing = Some((
+            id,
+            Box::pin(async move {
+                let _claim = claim;
+                dialog.await
+            }),
+        ));
         self.answer_core(rt)
     }
 
     /// The window is going away (hidden, closed or quitting): any attached sheet is ended and
     /// the open or waiting dialog is answered `Ok(None)` while its state is alive.
-    pub(crate) fn cancel_core(&mut self, rt: &mut crate::runtime::RuntimeCore, app: &mut dyn crate::runtime::AppDriver) {
+    pub(crate) fn cancel_core(
+        &mut self,
+        rt: &mut crate::runtime::RuntimeCore,
+        app: &mut dyn crate::runtime::AppDriver,
+    ) {
         self.stop();
         rt.cancel_file_dialogs(app);
     }
@@ -368,21 +520,41 @@ impl Presenter {
 }
 
 impl Drop for Presenter {
-    fn drop(&mut self) { self.stop(); }
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
-fn show_over(kind: FileDialogKind, options: FileDialogOptions, window: &winit::window::Window) -> DialogFuture {
-    #[cfg(all(feature = "native-file-dialog", any(target_os = "macos", target_os = "windows")))]
+fn show_over(
+    kind: FileDialogKind,
+    options: FileDialogOptions,
+    window: &winit::window::Window,
+) -> DialogFuture {
+    #[cfg(all(
+        feature = "native-file-dialog",
+        any(target_os = "macos", target_os = "windows")
+    ))]
     return Box::pin(rfd_show(rfd_dialog(options).set_parent(window), kind));
     // The portal's parent is the focused window (`window_focus`).
     #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
-    return { let _ = window; Box::pin(native(kind, options)) };
-    #[cfg(all(feature = "native-file-dialog", not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
-    return { let _ = window; Box::pin(native(kind, options)) };
+    return {
+        let _ = window;
+        Box::pin(native(kind, options))
+    };
+    #[cfg(all(
+        feature = "native-file-dialog",
+        not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
+    ))]
+    return {
+        let _ = window;
+        Box::pin(native(kind, options))
+    };
     #[cfg(not(feature = "native-file-dialog"))]
     {
         let _ = (kind, options, window);
-        Box::pin(std::future::ready(Err(FileDialogError("file dialogs need Rune's native-file-dialog feature".into()))))
+        Box::pin(std::future::ready(Err(FileDialogError(
+            "file dialogs need Rune's native-file-dialog feature".into(),
+        ))))
     }
 }
 
