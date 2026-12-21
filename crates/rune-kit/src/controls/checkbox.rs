@@ -2,7 +2,28 @@
 
 use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
 
+use crate::tokens::palette::contrast;
 use crate::{Acts, Kit, State};
+
+#[cfg(test)]
+#[path = "checkbox_tests.rs"]
+mod tests;
+
+/// A checked box's fill, border, hovered fill and mark: the accent, as a radio and a switch use,
+/// under a light mark, or the theme's dark ink on an accent too pale to carry one. A contrast
+/// theme keeps the box its own colours and shows the mark alone.
+pub(crate) fn on_paint(k: &Kit) -> [Color; 4] {
+    let c = &k.c;
+    if k.forced.is_some() {
+        return [c.surface_weak, c.std_border, c.surface_hover, c.std_icon];
+    }
+    let mark = match k.dark {
+        _ if contrast(c.bg_accent, c.knob_on) >= 3.0 => c.knob_on,
+        true => c.bg_deep,
+        false => c.text_base,
+    };
+    [c.bg_accent, c.bg_accent, k.on(c.contrast_hover, c.bg_accent), mark]
+}
 
 pub struct Checkbox {
     label: Option<String>,
@@ -71,11 +92,13 @@ impl Checkbox {
     pub fn build(self, k: &Kit) -> El {
         let c = &k.c;
         let on = self.checked || self.indeterminate;
-        let (fill, border) = match self.state {
-            State::Disabled => (c.surface_disabled, c.border_disabled),
-            State::Hover => (c.surface_hover, c.border_hover),
-            _ if on => (c.surface_weak, c.std_border),
-            _ => (Color::TRANSPARENT, c.border_weak),
+        let [fill_on, border_on, hover_on, mark_on] = on_paint(k);
+        let (fill, border, ink) = match self.state {
+            State::Disabled => (c.surface_disabled, c.border_disabled, c.std_icon),
+            State::Hover if on => (crate::over(hover_on, fill_on), border_on, mark_on),
+            State::Hover => (c.surface_hover, c.border_hover, mark_on),
+            _ if on => (fill_on, border_on, mark_on),
+            _ => (Color::TRANSPARENT, c.border_weak, mark_on),
         };
         let mark = match self.glyph {
             Some(g) => icon(g, 14.0),
@@ -89,12 +112,15 @@ impl Checkbox {
             .fill(fill)
             .border(1.0, border)
             .token_motion(k.motion.control)
-            .child(mark.key("mark").color(c.std_icon).opacity(if on { 1.0 } else { 0.0 }));
+            .child(mark.key("mark").color(ink).opacity(if on { 1.0 } else { 0.0 }));
         if self.state == State::Rest {
-            control = control.hover(c.surface_hover);
+            control = control.hover(if on { hover_on } else { c.surface_hover });
         }
         let disabled = self.state == State::Disabled;
-        let mut root = row().role("checkbox").gap(12.0).center_y()
+        let mut root = row()
+            .role("checkbox")
+            .gap(12.0)
+            .center_y()
             .child(k.focus_ring_state(control, 2.0, 2.0, self.state == State::Focus).a11y_hidden());
         root = if self.indeterminate { root.checked_mixed() } else { root.checked(self.checked) };
         if let Some(d) = &self.description {

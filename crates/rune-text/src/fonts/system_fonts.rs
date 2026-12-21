@@ -139,14 +139,15 @@ pub(crate) const CJK_FONT_FILES: [&str; 30] = [
     "applegothic",
 ];
 
-/// Makes text in scripts the app's fonts don't cover render instead of drawing tofu: the
-/// families the app registered beyond its sans and mono (`AppSpec::fonts`), already in memory.
+/// Makes text in scripts a slot's font doesn't cover render instead of drawing tofu: every
+/// family the app registered (`AppSpec::fonts`), already in memory. The sans and mono families
+/// are among them: each stands in for the other, and still draws once the slots are switched to
+/// a family that isn't installed (`TextSystem::set_families`).
 /// The system's CJK fonts follow them the first time a text has CJK (`register_system_cjk`).
-pub(crate) fn register_cjk_fallbacks(collection: &mut Collection, registered: &[FamilyId], families: (&str, &str)) -> Vec<FamilyId> {
-    let primary = [collection.family_id(families.0), collection.family_id(families.1)];
+pub(crate) fn register_cjk_fallbacks(collection: &mut Collection, registered: &[FamilyId]) -> Vec<FamilyId> {
     let mut fallbacks: Vec<FamilyId> = Vec::new();
     for id in registered {
-        if !primary.contains(&Some(*id)) && !fallbacks.contains(id) {
+        if !fallbacks.contains(id) {
             fallbacks.push(*id);
         }
     }
@@ -160,13 +161,12 @@ pub(crate) fn register_cjk_fallbacks(collection: &mut Collection, registered: &[
 /// collection costs a mapping, not a read. Every CJK fallback so far (`all`) is ordered again
 /// for each language, so a Japanese font loaded after a Chinese one still comes first for
 /// Japanese text.
-fn register_system_cjk(collection: &mut Collection, loaded: &mut LoadedFiles, files: Vec<std::path::PathBuf>, families: (&str, &str), all: &mut Vec<FamilyId>) {
-    let primary = [collection.family_id(families.0), collection.family_id(families.1)];
+fn register_system_cjk(collection: &mut Collection, loaded: &mut LoadedFiles, files: Vec<std::path::PathBuf>, all: &mut Vec<FamilyId>) {
     let before = all.len();
     // Only files new to the collection: one already loaded is a fallback already.
     let new: Vec<std::path::PathBuf> = files.into_iter().filter(|f| !loaded.contains_key(f)).take(16).collect();
     for id in load_files(collection, loaded, new) {
-        if !primary.contains(&Some(id)) && !all.contains(&id) {
+        if !all.contains(&id) {
             all.push(id);
         }
     }
@@ -292,8 +292,7 @@ impl TextSystem {
             cjk.extend(cjk_more);
             let files = platform::fallback_family_files(&cjk, locale.as_deref());
             if !cjk_done { self.fallbacks.cjk.push(locale.clone()); }
-            let families = (self.families.0.clone(), self.families.1.clone());
-            register_system_cjk(&mut self.font_cx.collection, &mut self.font_files, files, (&families.0, &families.1), &mut self.fallbacks.cjk_families);
+            register_system_cjk(&mut self.font_cx.collection, &mut self.font_files, files, &mut self.fallbacks.cjk_families);
         }
         if emoji {
             self.fallbacks.asked.insert('\u{FE0F}');

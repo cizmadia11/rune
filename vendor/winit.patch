@@ -616,7 +616,7 @@ index a3a7705d..c3980673 100644
          return None;
      }
 diff --git a/src/platform_impl/windows/keyboard.rs b/src/platform_impl/windows/keyboard.rs
-index 9c109490..0232514b 100644
+index 9c10949..4bef961 100644
 --- a/src/platform_impl/windows/keyboard.rs
 +++ b/src/platform_impl/windows/keyboard.rs
 @@ -3,6 +3,6 @@ use std::ffi::OsString;
@@ -626,7 +626,7 @@ index 9c109490..0232514b 100644
  use std::sync::atomic::Ordering::Relaxed;
 +use std::sync::atomic::{AtomicU16, AtomicU32};
  use std::sync::{Mutex, MutexGuard};
-
+ 
 @@ -15,6 +15,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
      VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_MULTIPLY, VK_NEXT, VK_NUMLOCK,
      VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7,
@@ -672,56 +672,23 @@ index 9c109490..0232514b 100644
 +
      /// Call this function for every window message.
      /// Returns Some() if this window message completes a KeyEvent.
-@@ -97,12 +118,16 @@ impl KeyEventBuilder {
-                     let key_events = Self::synthesize_kbd_state(ElementState::Pressed, &kbd_state);
-                     MatchResult::MessagesToDispatch(self.pending.complete_multi(key_events))
--                },
-+                }
+@@ -99,4 +120,5 @@ impl KeyEventBuilder {
+                 },
                  WM_KILLFOCUS => {
 +                    self.packet_high.store(0, Relaxed);
                      // synthesize keyup events
                      let kbd_state = get_kbd_state();
-                     let key_events = Self::synthesize_kbd_state(ElementState::Released, &kbd_state);
-                     MatchResult::MessagesToDispatch(self.pending.complete_multi(key_events))
--                },
-+                }
+@@ -105,4 +127,7 @@ impl KeyEventBuilder {
+                 },
                  WM_KEYDOWN | WM_SYSKEYDOWN => {
 +                    if wparam as VIRTUAL_KEY != VK_PACKET {
 +                        self.packet_high.store(0, Relaxed);
 +                    }
                      if msg_kind == WM_SYSKEYDOWN && wparam as VIRTUAL_KEY == VK_F4 {
                          // Don't dispatch Alt+F4 to the application.
-@@ -149,9 +174,12 @@ impl KeyEventBuilder {
-                         return MatchResult::MessagesToDispatch(self.pending.complete_pending(
-                             pending_token,
--                            MessageAsKeyEvent { event: ev, is_synthetic: false },
-+                            MessageAsKeyEvent {
-+                                event: ev,
-+                                is_synthetic: false,
-+                            },
-                         ));
-                     }
-                     MatchResult::TokenToRemove(pending_token)
--                },
-+                }
-                 WM_DEADCHAR | WM_SYSDEADCHAR => {
-                     let pending_token = self.pending.add_pending();
-@@ -163,7 +191,10 @@ impl KeyEventBuilder {
-                     MatchResult::MessagesToDispatch(self.pending.complete_pending(
-                         pending_token,
--                        MessageAsKeyEvent { event: ev, is_synthetic: false },
-+                        MessageAsKeyEvent {
-+                            event: ev,
-+                            is_synthetic: false,
-+                        },
-                     ))
--                },
-+                }
-                 WM_CHAR | WM_SYSCHAR => {
-                     let mut event_info = self.event_info.lock().unwrap();
-@@ -180,7 +211,7 @@ impl KeyEventBuilder {
+@@ -180,7 +205,7 @@ impl KeyEventBuilder {
                      let is_low_surrogate = (0xdc00..=0xdfff).contains(&wparam);
-
+ 
 -                    let is_utf16 = is_high_surrogate || is_low_surrogate;
 -
 -                    if is_utf16 {
@@ -730,99 +697,15 @@ index 9c109490..0232514b 100644
 +                    } else if is_high_surrogate || is_low_surrogate {
                          if let Some(ev_info) = event_info.as_mut() {
                              ev_info.utf16parts.push(wparam as u16);
-@@ -194,5 +225,5 @@ impl KeyEventBuilder {
-                                 warn!("The event_info was None when it was expected to be some");
-                                 return MatchResult::TokenToRemove(pending_token);
--                            },
-+                            }
-                         };
-                         let start_offset = utf16parts.len();
-@@ -223,5 +254,5 @@ impl KeyEventBuilder {
-                                 warn!("The event_info was None when it was expected to be some");
-                                 return MatchResult::TokenToRemove(pending_token);
--                            },
-+                            }
-                         };
-                         let mut layouts = LAYOUT_CACHE.lock().unwrap();
-@@ -255,8 +286,11 @@ impl KeyEventBuilder {
-                         MatchResult::MessagesToDispatch(self.pending.complete_pending(
-                             pending_token,
--                            MessageAsKeyEvent { event: ev, is_synthetic: false },
-+                            MessageAsKeyEvent {
-+                                event: ev,
-+                                is_synthetic: false,
-+                            },
-                         ))
-                     }
--                },
-+                }
-                 WM_KEYUP | WM_SYSKEYUP => {
-                     let pending_token = self.pending.add_pending();
-@@ -292,9 +326,12 @@ impl KeyEventBuilder {
-                         return MatchResult::MessagesToDispatch(self.pending.complete_pending(
-                             pending_token,
--                            MessageAsKeyEvent { event, is_synthetic: false },
-+                            MessageAsKeyEvent {
-+                                event,
-+                                is_synthetic: false,
-+                            },
-                         ));
-                     }
-                     MatchResult::TokenToRemove(pending_token)
--                },
-+                }
-                 _ => MatchResult::Nothing,
-             }
-@@ -378,6 +415,12 @@ impl KeyEventBuilder {
-         };
-         let do_modifier = |key_events: &mut Vec<_>, layouts: &mut _| {
--            const CLEAR_MODIFIER_VKS: [VIRTUAL_KEY; 6] =
--                [VK_LCONTROL, VK_LSHIFT, VK_LMENU, VK_RCONTROL, VK_RSHIFT, VK_RMENU];
-+            const CLEAR_MODIFIER_VKS: [VIRTUAL_KEY; 6] = [
-+                VK_LCONTROL,
-+                VK_LSHIFT,
-+                VK_LMENU,
-+                VK_RCONTROL,
-+                VK_RSHIFT,
-+                VK_RMENU,
-+            ];
-             for vk in CLEAR_MODIFIER_VKS.iter() {
-                 if is_key_pressed!(*vk) {
-@@ -404,9 +447,9 @@ impl KeyEventBuilder {
-                 do_non_modifier(&mut key_events, &mut layouts);
-                 do_modifier(&mut key_events, &mut layouts);
--            },
-+            }
-             ElementState::Released => {
-                 do_modifier(&mut key_events, &mut layouts);
-                 do_non_modifier(&mut key_events, &mut layouts);
--            },
-+            }
-         }
-
-@@ -428,6 +471,9 @@ impl KeyEventBuilder {
-         let scancode = scancode as ExScancode;
-         let physical_key = scancode_to_physicalkey(scancode as u32);
--        let mods =
--            if caps_lock_on { WindowsModifiers::CAPS_LOCK } else { WindowsModifiers::empty() };
-+        let mods = if caps_lock_on {
-+            WindowsModifiers::CAPS_LOCK
-+        } else {
-+            WindowsModifiers::empty()
-+        };
-         let layout = layouts.layouts.get(&(locale_id as u64)).unwrap();
-         let logical_key = layout.get_key(mods, num_lock_on, vk, &physical_key);
-@@ -454,5 +500,8 @@ impl KeyEventBuilder {
-         event.logical_key = logical_key;
-         event.platform_specific.text_with_all_modifiers = text;
--        Some(MessageAsKeyEvent { event, is_synthetic: true })
-+        Some(MessageAsKeyEvent {
-+            event,
-+            is_synthetic: true,
-+        })
-     }
- }
-@@ -504,13 +553,5 @@ impl PartialKeyEventInfo {
+@@ -242,5 +267,6 @@ impl KeyEventBuilder {
+                         // modifiers because that already consumed the dead key. Otherwise,
+                         // we would interpret the character incorrectly, missing the dead key.
+-                        if !ctrl_on {
++                        // VK_PACKET names no key on the layout: its text is all it carries.
++                        if !ctrl_on || event_info.vkey == VK_PACKET {
+                             event_info.text = PartialText::System(event_info.utf16parts.clone());
+                         } else {
+@@ -504,13 +530,5 @@ impl PartialKeyEventInfo {
          let lparam_struct = destructure_key_lparam(lparam);
          let vkey = wparam as VIRTUAL_KEY;
 -        let scancode = if lparam_struct.scancode == 0 {
@@ -835,138 +718,29 @@ index 9c109490..0232514b 100644
 -        let physical_key = scancode_to_physicalkey(scancode as u32);
 -        let location = get_location(scancode, layout.hkl as HKL);
 +        let (physical_key, location) = key_position(vkey, lparam_struct, layout.hkl as HKL);
-
+ 
          let kbd_state = get_kbd_state();
-@@ -567,5 +608,5 @@ impl PartialKeyEventInfo {
-                         Key::Unidentified(NativeKey::Unidentified)
-                     }
--                },
-+                }
-                 key => key,
-             }
-@@ -604,8 +645,8 @@ impl PartialKeyEventInfo {
-                     }
-                 }
--            },
-+            }
-             PartialText::Text(s) => {
-                 text = s.map(SmolStr::new);
--            },
-+            }
-         }
-
-@@ -618,5 +659,5 @@ impl PartialKeyEventInfo {
-                         Key::Character(s.clone())
-                     }
--                },
-+                }
-                 None => Key::Unidentified(NativeKey::Windows(self.vkey)),
-             },
-@@ -710,6 +751,8 @@ fn get_async_kbd_state() -> [u8; 256] {
- /// fake Ctrl event.
- fn is_current_fake(curr_info: &PartialKeyEventInfo, next_msg: MSG, layout: &Layout) -> bool {
--    let curr_is_ctrl =
--        matches!(curr_info.logical_key, PartialLogicalKey::This(Key::Named(NamedKey::Control)));
-+    let curr_is_ctrl = matches!(
-+        curr_info.logical_key,
-+        PartialLogicalKey::This(Key::Named(NamedKey::Control))
-+    );
-     if layout.has_alt_graph {
-         let next_code = ex_scancode_from_lparam(next_msg.lParam);
-@@ -758,5 +801,8 @@ impl<T> PendingEventQueue<T> {
-         let token = self.next_token();
-         let mut pending = self.pending.lock().unwrap();
--        pending.push(IdentifiedPendingMessage { token, msg: PendingMessage::Incomplete });
-+        pending.push(IdentifiedPendingMessage {
-+            token,
-+            msg: PendingMessage::Incomplete,
-+        });
-         token
-     }
-@@ -834,5 +880,5 @@ impl<T> PendingEventQueue<T> {
-                          indicates a bug in winit."
-                     )
--                },
-+                }
-             })
-             .collect()
-@@ -852,5 +898,8 @@ impl<T> PendingEventQueue<T> {
- impl<T> Default for PendingEventQueue<T> {
-     fn default() -> Self {
--        PendingEventQueue { pending: Mutex::new(Vec::new()), next_id: AtomicU32::new(0) }
-+        PendingEventQueue {
-+            pending: Mutex::new(Vec::new()),
-+            next_id: AtomicU32::new(0),
-+        }
-     }
+@@ -873,4 +891,19 @@ pub fn next_kbd_msg(hwnd: HWND) -> Option<MSG> {
  }
-@@ -867,10 +916,35 @@ pub fn next_kbd_msg(hwnd: HWND) -> Option<MSG> {
-     unsafe {
-         let mut next_msg = MaybeUninit::uninit();
--        let peek_retval =
--            PeekMessageW(next_msg.as_mut_ptr(), hwnd, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE);
-+        let peek_retval = PeekMessageW(
-+            next_msg.as_mut_ptr(),
-+            hwnd,
-+            WM_KEYFIRST,
-+            WM_KEYLAST,
-+            PM_NOREMOVE,
-+        );
-         (peek_retval != 0).then(|| next_msg.assume_init())
-     }
- }
-
+ 
 +fn key_position(vkey: VIRTUAL_KEY, key: KeyLParam, hkl: HKL) -> (PhysicalKey, KeyLocation) {
 +    // VK_PACKET carries Unicode data, never a hardware scan code or location.
 +    if vkey == VK_PACKET {
-+        return (
-+            PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-+            KeyLocation::Standard,
-+        );
++        return (PhysicalKey::Unidentified(NativeKeyCode::Unidentified), KeyLocation::Standard);
 +    }
 +    let scancode = if key.scancode == 0 {
-+        // SAFETY: translate a virtual key with the current layout (e.g. media keys).
++        // In some cases (often with media keys) the device reports a scancode of 0 but a
++        // valid virtual key. In these cases we obtain the scancode from the virtual key.
 +        unsafe { MapVirtualKeyExW(vkey as u32, MAPVK_VK_TO_VSC_EX, hkl) as u16 }
 +    } else {
 +        new_ex_scancode(key.scancode, key.extended)
 +    };
-+    (
-+        scancode_to_physicalkey(scancode as u32),
-+        get_location(scancode, hkl),
-+    )
++    (scancode_to_physicalkey(scancode as u32), get_location(scancode, hkl))
 +}
 +
  fn get_location(scancode: ExScancode, hkl: HKL) -> KeyLocation {
      const ABNT_C2: VIRTUAL_KEY = VK_ABNT_C2 as VIRTUAL_KEY;
-@@ -894,5 +968,5 @@ fn get_location(scancode: ExScancode, hkl: HKL) -> KeyLocation {
-                 KeyLocation::Numpad
-             }
--        },
-+        }
-         VK_NUMPAD0 | VK_NUMPAD1 | VK_NUMPAD2 | VK_NUMPAD3 | VK_NUMPAD4 | VK_NUMPAD5
-         | VK_NUMPAD6 | VK_NUMPAD7 | VK_NUMPAD8 | VK_NUMPAD9 | VK_DECIMAL | VK_DIVIDE
-@@ -917,5 +991,5 @@ pub(crate) fn physicalkey_to_scancode(physical_key: PhysicalKey) -> Option<u32>
-                 _ => None,
-             };
--        },
-+        }
-     };
-
-@@ -992,5 +1066,5 @@ pub(crate) fn physicalkey_to_scancode(physical_key: PhysicalKey) -> Option<u32>
-                 Some(0x0072)
-             }
--        },
-+        }
-         KeyCode::Lang2 => {
-             if is_korean {
-@@ -999,5 +1073,5 @@ pub(crate) fn physicalkey_to_scancode(physical_key: PhysicalKey) -> Option<u32>
-                 Some(0x0071)
-             }
--        },
-+        }
-         KeyCode::KanaMode => Some(0x0070),
-         KeyCode::NonConvert => Some(0x007b),
-@@ -1242,2 +1316,29 @@ pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
+@@ -1242,2 +1275,58 @@ pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
      })
  }
 +
@@ -976,10 +750,7 @@ index 9c109490..0232514b 100644
 +        let key = destructure_key_lparam(byte << 16);
 +        assert_eq!(
 +            key_position(VK_PACKET, key, 0 as HKL),
-+            (
-+                PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-+                KeyLocation::Standard
-+            )
++            (PhysicalKey::Unidentified(NativeKeyCode::Unidentified), KeyLocation::Standard)
 +        );
 +    }
 +}
@@ -995,4 +766,36 @@ index 9c109490..0232514b 100644
 +    window.packet_unit(0xdc1f, &mut text);
 +    window.packet_unit(0x20, &mut text);
 +    assert_eq!(String::from_utf16(&text).unwrap(), "🐟 ");
++}
++
++#[test]
++fn packet_text_arrives_while_ctrl_is_held() {
++    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
++    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetKeyboardState;
++    use windows_sys::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, PM_REMOVE};
++
++    // Only this test thread's own key state and message queue.
++    let mut keys = [0u8; 256];
++    keys[VK_CONTROL as usize] = 0x80;
++    keys[VK_LCONTROL as usize] = 0x80;
++    assert_ne!(unsafe { SetKeyboardState(keys.as_ptr()) }, 0);
++    let window = KeyEventBuilder::default();
++    let send = |kind, wparam| {
++        let mut result = ProcResult::DefWindowProc(wparam);
++        window.process_message(0, kind, wparam, 1, &mut result)
++    };
++    for unit in ['a', '\n'] {
++        assert_ne!(
++            unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_CHAR, unit as WPARAM, 1) },
++            0
++        );
++        assert!(send(WM_KEYDOWN, VK_PACKET as WPARAM).is_empty());
++        let mut msg = MaybeUninit::uninit();
++        unsafe {
++            PeekMessageW(msg.as_mut_ptr(), 0, WM_CHAR, WM_CHAR, PM_REMOVE)
++        };
++        let events = send(WM_CHAR, unit as WPARAM);
++        let text: Vec<_> = events.iter().map(|e| e.event.text.as_deref()).collect();
++        assert_eq!(text, [Some(unit.to_string().as_str())]);
++    }
 +}

@@ -13,7 +13,8 @@ pub struct PaletteSeed {
     pub accent: Color,
 }
 
-fn contrast(a: Color, b: Color) -> f32 {
+/// WCAG contrast of two opaque colours.
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (a.luminance(), b.luminance());
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -141,6 +142,8 @@ impl Kit {
         let solid_border = lift(if dark { 0.20 } else { 0.18 });
         let hover = ink(if dark { 0.06 } else { 0.05 });
         let pressed = ink(if dark { 0.10 } else { 0.08 });
+        // A switch's knob is the light part of the control in either appearance.
+        let knob = if dark { fg } else { Color::WHITE };
         let focus = match focus {
             PaletteFocus::Blue => oklch(if dark { 0.70 } else { 0.58 }, 0.15, 264.0),
             PaletteFocus::Accent => accent,
@@ -195,8 +198,8 @@ impl Kit {
             depth_bottom: Color::WHITE.alpha(0.0),
             white: Color::WHITE,
             black: Color::BLACK,
-            knob: fg,
-            knob_on: fg,
+            knob,
+            knob_on: knob,
             success: state(kit.c.success),
             warning: state(kit.c.warning),
             danger: state(kit.c.danger),

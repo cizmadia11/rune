@@ -43,7 +43,8 @@ pub(crate) fn map_key(key: &WKey, m: ModifiersState) -> Option<KeyEvent> {
 pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -> Option<KeyEvent> {
     #[cfg(windows)]
     if event.state.is_pressed()
-        && let Some(text) = committed_text(&event.logical_key, event.text.as_deref(), m)
+        && let Some(text) = packet_text(event.physical_key, event.text.as_deref())
+            .or_else(|| committed_text(&event.logical_key, event.text.as_deref(), m))
     {
         return Some(text);
     }
@@ -57,6 +58,25 @@ pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -
         ev.key = Key::Command(us);
     }
     Some(ev)
+}
+
+/// Text another program typed for the user (`SendInput` with `VK_PACKET`: dictation, text
+/// expanders), which winit gives no physical key at all. It is text whatever modifiers are held,
+/// such as the dictation hotkey's own, and a line break in it is a line break, not Enter.
+#[cfg(windows)]
+fn packet_text(key: winit::keyboard::PhysicalKey, text: Option<&str>) -> Option<KeyEvent> {
+    use winit::keyboard::{NativeKeyCode, PhysicalKey};
+    if key != PhysicalKey::Unidentified(NativeKeyCode::Unidentified) {
+        return None;
+    }
+    let text = text?.replace("\r\n", "\n").replace('\r', "\n");
+    if text.is_empty() || text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t')) {
+        return None;
+    }
+    Some(KeyEvent {
+        key: Key::Text(text),
+        mods: Mods::default(),
+    })
 }
 
 // winit's logical key can be a single fallback character even when Windows

@@ -328,3 +328,38 @@ fn a_pill_copied_from_one_rich_field_pastes_whole_into_another() {
     paste_into(&mut rt, |s| &mut s.hooked);
     assert_eq!(pills_of(&rt.state.hooked), [(2..10, "agent:x".to_owned())]);
 }
+
+/// A one-line field draws its value, its placeholder and its caret in the middle of the box, at
+/// the heights a label centred in a row that tall has; a wrapping field starts at its top.
+#[test]
+fn a_one_line_field_centres_its_line_in_a_taller_box() {
+    struct App { edit: TextEdit, multi: bool, label: bool }
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        let style = TextStyle::new(14.0, 400.0).lh(18.0);
+        let ink = Color::WHITE;
+        if s.label {
+            return crate::row().size(200.0, 44.0).pt(6.0).pb(2.0).px(8.0).center_y().child(crate::text("xx").font(style).color(ink));
+        }
+        let field = text_input(&s.edit, style).key("field").size(200.0, 44.0).pt(6.0).pb(2.0).px(8.0)
+            .color(ink).placeholder("xx", ink).on_edit(|s: &mut App| &mut s.edit);
+        if s.multi { field } else { field.single_line() }
+    }
+    let draw = |text: &str, multi, label| {
+        let mut edit = TextEdit::new(text);
+        edit.focused = true;
+        let mut rt = Runtime::new(App { edit, multi, label }, view, (200.0, 44.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let tops: Vec<f32> = rt.instances.iter().filter(|i| i.params[1] == crate::render::KIND_GLYPH).map(|i| i.rect[1]).collect();
+        (tops, rt.elements().into_iter().find_map(|e| e.caret))
+    };
+    let (label, _) = draw("", false, true);
+    assert_eq!(label.len(), 2, "fixture draws two glyphs");
+    let (value, caret) = draw("xx", false, false);
+    assert_eq!(value, label);
+    assert_eq!(draw("", false, false).0, label, "the placeholder");
+    let [_, y, _, h] = caret.expect("a focused field has a caret");
+    assert_eq!(y + h * 0.5, 24.0, "the middle of 6 to 42");
+    let (wrapped, caret) = draw("xx", true, false);
+    assert!(wrapped[0] < label[0], "{wrapped:?} {label:?}");
+    assert_eq!(caret.map(|c| c[1]), Some(6.0));
+}

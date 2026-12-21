@@ -230,7 +230,8 @@ impl Host {
         let (on_close, on_rest, on_reopen, on_quit, turn_scope) = (app.on_close, app.on_rest, app.on_reopen, app.on_quit, app.turn_scope);
         let comp = app.compositor.take();
         let (playground, attach_playground) = (app.playground.take(), app.attach_playground);
-        let (spec, state, shared, runtime) = app.into_parts(args.scene.as_deref());
+        let (spec, state, shared, mut runtime) = app.into_parts(args.scene.as_deref());
+        runtime.font_smoothing = runtime.font_smoothing.or_else(|| crate::platform::preferences::text_smoothing(options.transparent));
         let size = args.size.unwrap_or(spec.size);
         // The window reports the system appearance and scale when it opens.
         let env = Env::new(args.theme.as_deref() != Some("light"), 1.0);

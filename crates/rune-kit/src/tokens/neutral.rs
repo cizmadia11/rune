@@ -32,7 +32,8 @@ impl Kit {
             layer_01: t.bg,
             layer_02: t.control_track,
             layer_03: t.control_off,
-            layer_04: t.indicator,
+            // A switch's track while off: a light theme's indicator is the knob's own white.
+            layer_04: if dark { t.indicator } else { t.control_off },
             bg_inverse: t.text,
             bg_contrast: t.text,
             bg_button_neutral: t.card,

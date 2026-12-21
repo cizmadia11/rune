@@ -10,31 +10,55 @@ pub(crate) fn reduced_motion() -> bool {
     // SAFETY: NSWorkspace's shared instance lives for the process; these selectors return
     // an object pointer and Objective-C BOOL respectively. Native hosts call on the UI thread.
     unsafe {
-        let workspace: *mut objc2::runtime::AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let reduced: objc2::runtime::Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        let workspace: *mut objc2::runtime::AnyObject =
+            msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduced: objc2::runtime::Bool =
+            msg_send![workspace, accessibilityDisplayShouldReduceMotion];
         reduced.as_bool()
     }
 }
 
 #[cfg(target_os = "windows")]
 pub(crate) fn reduced_motion() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
     let mut animations: i32 = 1;
     // SAFETY: this SPI writes one BOOL to a valid, aligned local variable.
-    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut animations as *mut i32).cast(), 0) != 0 && animations == 0 }
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut animations as *mut i32).cast(),
+            0,
+        ) != 0
+            && animations == 0
+    }
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn reduced_motion() -> bool {
     // KDE exposes animation duration in kdeglobals; zero disables animation.
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
-    if rune_core::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').any(|d| d.eq_ignore_ascii_case("KDE"))
+    if rune_core::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .any(|d| d.eq_ignore_ascii_case("KDE"))
         && let Some(config) = config
         && let Ok(contents) = std::fs::read_to_string(config.join("kdeglobals"))
-        && let Some(factor) = contents.lines().filter_map(|line| line.trim().split_once('='))
-            .find_map(|(k, v)| (k.trim() == "AnimationDurationFactor").then(|| v.trim().parse::<f64>().ok()).flatten())
-    { return factor == 0.0; }
+        && let Some(factor) = contents
+            .lines()
+            .filter_map(|line| line.trim().split_once('='))
+            .find_map(|(k, v)| {
+                (k.trim() == "AnimationDurationFactor")
+                    .then(|| v.trim().parse::<f64>().ok())
+                    .flatten()
+            })
+    {
+        return factor == 0.0;
+    }
     // Optional GNOME GSettings, with schema lookup before constructing settings (missing
     // schemas otherwise abort GLib). No subprocess or required GNOME dependency.
     // SAFETY: `gnome_animations` dynamically resolves GIO symbols, checks every pointer for null,
@@ -50,22 +74,49 @@ unsafe fn gnome_animations() -> Option<bool> {
     // the library is loaded. Null source/schema/settings are handled before use.
     unsafe {
         static GIO: std::sync::OnceLock<Option<libloading::Library>> = std::sync::OnceLock::new();
-        let gio = GIO.get_or_init(|| libloading::Library::new("libgio-2.0.so.0").ok()).as_ref()?;
-        let default = gio.get::<unsafe extern "C" fn() -> Ptr>(b"g_settings_schema_source_get_default\0").ok()?;
-        let lookup = gio.get::<unsafe extern "C" fn(Ptr, *const c_char, i32) -> Ptr>(b"g_settings_schema_source_lookup\0").ok()?;
-        let has_key = gio.get::<unsafe extern "C" fn(Ptr, *const c_char) -> i32>(b"g_settings_schema_has_key\0").ok()?;
-        let new = gio.get::<unsafe extern "C" fn(Ptr, Ptr, *const c_char) -> Ptr>(b"g_settings_new_full\0").ok()?;
-        let get = gio.get::<unsafe extern "C" fn(Ptr, *const c_char) -> i32>(b"g_settings_get_boolean\0").ok()?;
-        let schema_unref = gio.get::<unsafe extern "C" fn(Ptr)>(b"g_settings_schema_unref\0").ok()?;
-        let unref = gio.get::<unsafe extern "C" fn(Ptr)>(b"g_object_unref\0").ok()?;
+        let gio = GIO
+            .get_or_init(|| libloading::Library::new("libgio-2.0.so.0").ok())
+            .as_ref()?;
+        let default = gio
+            .get::<unsafe extern "C" fn() -> Ptr>(b"g_settings_schema_source_get_default\0")
+            .ok()?;
+        let lookup = gio
+            .get::<unsafe extern "C" fn(Ptr, *const c_char, i32) -> Ptr>(
+                b"g_settings_schema_source_lookup\0",
+            )
+            .ok()?;
+        let has_key = gio
+            .get::<unsafe extern "C" fn(Ptr, *const c_char) -> i32>(b"g_settings_schema_has_key\0")
+            .ok()?;
+        let new = gio
+            .get::<unsafe extern "C" fn(Ptr, Ptr, *const c_char) -> Ptr>(b"g_settings_new_full\0")
+            .ok()?;
+        let get = gio
+            .get::<unsafe extern "C" fn(Ptr, *const c_char) -> i32>(b"g_settings_get_boolean\0")
+            .ok()?;
+        let schema_unref = gio
+            .get::<unsafe extern "C" fn(Ptr)>(b"g_settings_schema_unref\0")
+            .ok()?;
+        let unref = gio
+            .get::<unsafe extern "C" fn(Ptr)>(b"g_object_unref\0")
+            .ok()?;
         let source = default();
-        if source.is_null() { return None; }
+        if source.is_null() {
+            return None;
+        }
         let schema = lookup(source, c"org.gnome.desktop.interface".as_ptr(), 1);
-        if schema.is_null() { return None; }
-        if has_key(schema, c"enable-animations".as_ptr()) == 0 { schema_unref(schema); return None; }
+        if schema.is_null() {
+            return None;
+        }
+        if has_key(schema, c"enable-animations".as_ptr()) == 0 {
+            schema_unref(schema);
+            return None;
+        }
         let settings = new(schema, std::ptr::null_mut(), std::ptr::null());
         schema_unref(schema);
-        if settings.is_null() { return None; }
+        if settings.is_null() {
+            return None;
+        }
         let enabled = get(settings, c"enable-animations".as_ptr()) != 0;
         unref(settings);
         // The static library stays loaded for GLib's retained backend callbacks.
@@ -74,7 +125,9 @@ unsafe fn gnome_animations() -> Option<bool> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-pub(crate) fn reduced_motion() -> bool { false }
+pub(crate) fn reduced_motion() -> bool {
+    false
+}
 
 /// `RUNE_INCREASE_CONTRAST=1`: [`increased_contrast`] on, for captures and checks.
 pub(crate) fn increased_contrast_preset() -> bool {
@@ -86,22 +139,30 @@ pub(crate) fn increased_contrast_preset() -> bool {
 /// and checks, without turning it on for the whole machine. Read as [`reduced_motion`] is, and on
 /// macOS again when the display options change (`a11y/macos.rs`).
 pub(crate) fn increased_contrast() -> bool {
-    if increased_contrast_preset() { return true; }
+    if increased_contrast_preset() {
+        return true;
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2::{class, msg_send};
         // SAFETY: NSWorkspace's shared instance lives for the process; the selector returns an
         // Objective-C BOOL. Native hosts call on the UI thread.
         unsafe {
-            let workspace: *mut objc2::runtime::AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-            let more: objc2::runtime::Bool = msg_send![workspace, accessibilityDisplayShouldIncreaseContrast];
+            let workspace: *mut objc2::runtime::AnyObject =
+                msg_send![class!(NSWorkspace), sharedWorkspace];
+            let more: objc2::runtime::Bool =
+                msg_send![workspace, accessibilityDisplayShouldIncreaseContrast];
             more.as_bool()
         }
     }
     #[cfg(target_os = "windows")]
-    { contrast().is_some() }
+    {
+        contrast().is_some()
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    { false }
+    {
+        false
+    }
 }
 
 /// The colours a system contrast theme asks every app to paint with (Windows' Contrast themes,
@@ -125,53 +186,158 @@ pub struct SystemContrast {
     pub link: crate::Color,
 }
 
+/// How a window's text draws when its app doesn't pick: subpixel on Windows while the user has
+/// ClearType on, as GDI, WPF and browsers draw there. `None` is Rune's default for the platform.
+pub(crate) fn text_smoothing(transparent: bool) -> Option<crate::FontSmoothing> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE,
+            SystemParametersInfoW,
+        };
+        let read = |setting| {
+            let mut value = 0u32;
+            // SAFETY: each of these settings writes one 32-bit value to the aligned local.
+            (unsafe { SystemParametersInfoW(setting, 0, (&raw mut value).cast(), 0) } != 0)
+                .then_some(value)
+        };
+        cleartype(transparent, || {
+            [
+                SPI_GETFONTSMOOTHING,
+                SPI_GETFONTSMOOTHINGTYPE,
+                SPI_GETFONTSMOOTHINGORIENTATION,
+            ]
+            .map(read)
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = transparent;
+        None
+    }
+}
+
+/// Subpixel text while smoothing is on, is ClearType, and the panel's stripes run red to blue,
+/// over an opaque window: what shows through a transparent one has no one colour to blend with.
+#[cfg(target_os = "windows")]
+fn cleartype(
+    transparent: bool,
+    settings: impl FnOnce() -> [Option<u32>; 3],
+) -> Option<crate::FontSmoothing> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONRGB,
+    };
+    if transparent {
+        return None;
+    }
+    let [enabled, kind, orientation] = settings();
+    (matches!(enabled, Some(s) if s != 0)
+        && kind == Some(FE_FONTSMOOTHINGCLEARTYPE)
+        && orientation == Some(FE_FONTSMOOTHINGORIENTATIONRGB))
+    .then_some(crate::FontSmoothing::WindfoilRgb)
+}
+
 /// The system's contrast theme, when one is on (Windows: Settings > Accessibility > Contrast
 /// themes). Read when a window opens and when Windows says its settings or colours changed.
 #[cfg(target_os = "windows")]
 pub(crate) fn contrast() -> Option<SystemContrast> {
-    if let Some(preset) = contrast_preset() { return Some(preset); }
+    if let Some(preset) = contrast_preset() {
+        return Some(preset);
+    }
     use windows_sys::Win32::Graphics::Gdi::GetSysColor;
     use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
-    let mut hc = HIGHCONTRASTW { cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32, dwFlags: 0, lpszDefaultScheme: std::ptr::null_mut() };
+    let mut hc = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        dwFlags: 0,
+        lpszDefaultScheme: std::ptr::null_mut(),
+    };
     // SAFETY: SPI_GETHIGHCONTRAST fills a HIGHCONTRASTW whose size it is told.
-    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&mut hc as *mut HIGHCONTRASTW).cast(), 0) } != 0;
-    if !read || hc.dwFlags & HCF_HIGHCONTRASTON == 0 { return None; }
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cbSize,
+            (&mut hc as *mut HIGHCONTRASTW).cast(),
+            0,
+        )
+    } != 0;
+    if !read || hc.dwFlags & HCF_HIGHCONTRASTON == 0 {
+        return None;
+    }
     let sys = |index: i32| {
         // SAFETY: `GetSysColor` is a read-only Win32 query; callers pass standard `COLOR_*` indices.
         let c = unsafe { GetSysColor(index) };
         let d = |v: u32| crate::color::srgb_decode((v & 0xff) as f32 / 255.0);
-        crate::Color { r: d(c), g: d(c >> 8), b: d(c >> 16), a: 1.0 }
+        crate::Color {
+            r: d(c),
+            g: d(c >> 8),
+            b: d(c >> 16),
+            a: 1.0,
+        }
     };
     // COLOR_WINDOW 5, WINDOWTEXT 8, HIGHLIGHT 13, HIGHLIGHTTEXT 14, BTNFACE 15, GRAYTEXT 17,
     // BTNTEXT 18, HOTLIGHT 26.
-    Some(SystemContrast { window: sys(5), text: sys(8), highlight: sys(13), highlight_text: sys(14), disabled: sys(17), button: sys(15), button_text: sys(18), link: sys(26) })
+    Some(SystemContrast {
+        window: sys(5),
+        text: sys(8),
+        highlight: sys(13),
+        highlight_text: sys(14),
+        disabled: sys(17),
+        button: sys(15),
+        button_text: sys(18),
+        link: sys(26),
+    })
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn contrast() -> Option<SystemContrast> { contrast_preset() }
+pub(crate) fn contrast() -> Option<SystemContrast> {
+    contrast_preset()
+}
 
 /// `RUNE_CONTRAST=aquatic|desert|dusk|night-sky`: Windows 11's contrast theme of that name, as
 /// its system colours are, without turning it on for the whole machine: for captures and checks
 /// of an app in each.
 pub(crate) fn contrast_preset() -> Option<SystemContrast> {
     let name = rune_core::env::var("RUNE_CONTRAST")?;
-    let [window, text, highlight, highlight_text, disabled, link] = match name.to_ascii_lowercase().as_str() {
-        "aquatic" => ["#202020", "#ffffff", "#8ee3f0", "#263b50", "#a6a6a6", "#75e9fc"],
-        "desert" => ["#fffaef", "#3d3d3d", "#903909", "#fff5e3", "#6d6d6d", "#1c5e75"],
-        "dusk" => ["#2d3236", "#ffffff", "#a1bfde", "#212d3b", "#a6a6a6", "#70ebde"],
-        "night-sky" | "nightsky" => ["#000000", "#ffffff", "#d6b4fd", "#2b2b2b", "#a6a6a6", "#8080ff"],
-        _ => return None,
-    }.map(|h| crate::color::hex(h).unwrap_or(crate::Color::BLACK));
-    Some(SystemContrast { window, text, highlight, highlight_text, disabled, button: window, button_text: text, link })
+    let [window, text, highlight, highlight_text, disabled, link] =
+        match name.to_ascii_lowercase().as_str() {
+            "aquatic" => [
+                "#202020", "#ffffff", "#8ee3f0", "#263b50", "#a6a6a6", "#75e9fc",
+            ],
+            "desert" => [
+                "#fffaef", "#3d3d3d", "#903909", "#fff5e3", "#6d6d6d", "#1c5e75",
+            ],
+            "dusk" => [
+                "#2d3236", "#ffffff", "#a1bfde", "#212d3b", "#a6a6a6", "#70ebde",
+            ],
+            "night-sky" | "nightsky" => [
+                "#000000", "#ffffff", "#d6b4fd", "#2b2b2b", "#a6a6a6", "#8080ff",
+            ],
+            _ => return None,
+        }
+        .map(|h| crate::color::hex(h).unwrap_or(crate::Color::BLACK));
+    Some(SystemContrast {
+        window,
+        text,
+        highlight,
+        highlight_text,
+        disabled,
+        button: window,
+        button_text: text,
+        link,
+    })
 }
 /// The desktop's light or dark preference where winit reports none (Linux: the XDG desktop
 /// portal's `color-scheme`). None leaves the host's own default.
 #[cfg(all(target_os = "linux", feature = "dbus"))]
-pub(crate) fn dark() -> Option<bool> { crate::platform::portal_appearance::dark() }
+pub(crate) fn dark() -> Option<bool> {
+    crate::platform::portal_appearance::dark()
+}
 
 #[cfg(not(all(target_os = "linux", feature = "dbus")))]
-pub(crate) fn dark() -> Option<bool> { None }
+pub(crate) fn dark() -> Option<bool> {
+    None
+}
 
 /// [`dark`] for a window winit gives no theme; None leaves the window's appearance as it is.
 pub(crate) fn desktop_dark(window: &winit::window::Window) -> Option<bool> {
@@ -180,13 +346,19 @@ pub(crate) fn desktop_dark(window: &winit::window::Window) -> Option<bool> {
 
 /// A new window's appearance: `--theme` when given, else winit's theme, else [`desktop_dark`],
 /// else dark. On Linux a change of the desktop's preference redraws the window, which rereads it.
-pub(crate) fn window_dark(window: &std::sync::Arc<winit::window::Window>, theme: Option<&str>) -> bool {
+pub(crate) fn window_dark(
+    window: &std::sync::Arc<winit::window::Window>,
+    theme: Option<&str>,
+) -> bool {
     #[cfg(all(target_os = "linux", feature = "dbus"))]
     crate::platform::portal_appearance::follow(window);
     match theme {
         Some("light") => false,
         Some("dark") => true,
-        _ => window.theme().map_or_else(|| desktop_dark(window).unwrap_or(true), |t| t == winit::window::Theme::Dark),
+        _ => window.theme().map_or_else(
+            || desktop_dark(window).unwrap_or(true),
+            |t| t == winit::window::Theme::Dark,
+        ),
     }
 }
 
@@ -198,11 +370,18 @@ pub(crate) fn full_keyboard_access() -> bool {
     // SAFETY: NSApplication's shared instance lives for the process; the selector returns an
     // Objective-C BOOL. Native hosts call on the UI thread.
     unsafe {
-        let app: *mut objc2::runtime::AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let app: *mut objc2::runtime::AnyObject =
+            msg_send![class!(NSApplication), sharedApplication];
         let enabled: objc2::runtime::Bool = msg_send![app, isFullKeyboardAccessEnabled];
         enabled.as_bool()
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn full_keyboard_access() -> bool { true }
+pub(crate) fn full_keyboard_access() -> bool {
+    true
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[path = "preferences_tests.rs"]
+mod tests;
