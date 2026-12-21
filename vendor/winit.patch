@@ -615,3 +615,95 @@ index a3a7705d..c3980673 100644
      if module == 0 {
          return None;
      }
+diff --git a/src/platform_impl/windows/keyboard.rs b/src/platform_impl/windows/keyboard.rs
+index 9c109490..2219b434 100644
+--- a/src/platform_impl/windows/keyboard.rs
++++ b/src/platform_impl/windows/keyboard.rs
+@@ -4,3 +4,3 @@ use std::mem::MaybeUninit;
+ use std::os::windows::ffi::OsStringExt;
+-use std::sync::atomic::AtomicU32;
++use std::sync::atomic::{AtomicU16, AtomicU32};
+ use std::sync::atomic::Ordering::Relaxed;
+@@ -16,3 +16,3 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+     VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7,
+-    VK_NUMPAD8, VK_NUMPAD9, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
++    VK_NUMPAD8, VK_NUMPAD9, VK_PACKET, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
+     VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SUBTRACT, VK_UP,
+@@ -65,2 +65,4 @@ pub struct MessageAsKeyEvent {
+ pub struct KeyEventBuilder {
++    // SendInput can send one VK_PACKET key press per UTF-16 unit.
++    packet_high: AtomicU16,
+     event_info: Mutex<Option<PartialKeyEventInfo>>,
+@@ -70,3 +72,7 @@ impl Default for KeyEventBuilder {
+     fn default() -> Self {
+-        KeyEventBuilder { event_info: Mutex::new(None), pending: Default::default() }
++        KeyEventBuilder {
++            packet_high: AtomicU16::new(0),
++            event_info: Mutex::new(None),
++            pending: Default::default(),
++        }
+     }
+@@ -74,2 +80,17 @@ impl Default for KeyEventBuilder {
+ impl KeyEventBuilder {
++    fn packet_unit(&self, unit: u16, text: &mut Vec<u16>) {
++        if (0xd800..=0xdbff).contains(&unit) {
++            self.packet_high.store(unit, Relaxed);
++            return;
++        }
++        let first = self.packet_high.swap(0, Relaxed);
++        if (0xdc00..=0xdfff).contains(&unit) {
++            if first == 0 {
++                return;
++            }
++            text.push(first);
++        }
++        text.push(unit);
++    }
++
+     /// Call this function for every window message.
+@@ -100,2 +121,3 @@ impl KeyEventBuilder {
+                 WM_KILLFOCUS => {
++                    self.packet_high.store(0, Relaxed);
+                     // synthesize keyup events
+@@ -106,2 +128,5 @@ impl KeyEventBuilder {
+                 WM_KEYDOWN | WM_SYSKEYDOWN => {
++                    if wparam as VIRTUAL_KEY != VK_PACKET {
++                        self.packet_high.store(0, Relaxed);
++                    }
+                     if msg_kind == WM_SYSKEYDOWN && wparam as VIRTUAL_KEY == VK_F4 {
+@@ -180,6 +205,6 @@ impl KeyEventBuilder {
+                     let is_low_surrogate = (0xdc00..=0xdfff).contains(&wparam);
+-
++
+-                    let is_utf16 = is_high_surrogate || is_low_surrogate;
+-
+-                    if is_utf16 {
++                    if let Some(info) = event_info.as_mut().filter(|i| i.vkey == VK_PACKET) {
++                        self.packet_unit(wparam as u16, &mut info.utf16parts);
++                    } else if is_high_surrogate || is_low_surrogate {
+                         if let Some(ev_info) = event_info.as_mut() {
+@@ -512,3 +537,8 @@ impl PartialKeyEventInfo {
+         };
+-        let physical_key = scancode_to_physicalkey(scancode as u32);
++        let physical_key = if vkey == VK_PACKET {
++            // The injected Unicode unit is not a hardware scan code.
++            PhysicalKey::Unidentified(NativeKeyCode::Unidentified)
++        } else {
++            scancode_to_physicalkey(scancode as u32)
++        };
+         let location = get_location(scancode, layout.hkl as HKL);
+@@ -1243 +1273,14 @@ pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
+ }
++
++#[test]
++fn packet_pairs_survive_separate_key_presses_without_crossing_windows() {
++    let window = KeyEventBuilder::default();
++    let mut text = Vec::new();
++    window.packet_unit(0xd83d, &mut text);
++    assert!(text.is_empty());
++    KeyEventBuilder::default().packet_unit(0xdc1f, &mut text);
++    assert!(text.is_empty());
++    window.packet_unit(0xdc1f, &mut text);
++    window.packet_unit(0x20, &mut text);
++    assert_eq!(String::from_utf16(&text).unwrap(), "🐟 ");
++}

@@ -31,6 +31,10 @@ pub(crate) fn map_key(key: &WKey, m: ModifiersState) -> Option<KeyEvent> {
 /// follow the key's Latin virtual key and macOS's switch to a Latin layout under ⌘: Ctrl+V
 /// pastes on every layout.
 pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -> Option<KeyEvent> {
+    #[cfg(windows)]
+    if event.state.is_pressed() && let Some(text) = committed_text(&event.logical_key, event.text.as_deref(), m) {
+        return Some(text);
+    }
     let mut ev = map_key(&event.logical_key, m).or_else(|| unidentified(event, m))?;
     if !cfg!(target_os = "macos")
         && let Key::Command(c) = ev.key
@@ -41,6 +45,21 @@ pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -
         ev.key = Key::Command(us);
     }
     Some(ev)
+}
+
+// winit's logical key can be a single fallback character even when Windows
+// delivered several graphemes (dead keys or dictation) in the text payload.
+#[cfg(windows)]
+fn committed_text(key: &WKey, text: Option<&str>, m: ModifiersState) -> Option<KeyEvent> {
+    let text = text?;
+    let mods = map_mods(m);
+    if (mods.ctrl && !mods.alt) || mods.logo || text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    match key {
+        WKey::Unidentified(_) | WKey::Character(_) => Some(KeyEvent { key: Key::Text(text.into()), mods }),
+        _ => None,
+    }
 }
 
 fn unidentified(event: &winit::event::KeyEvent, m: ModifiersState) -> Option<KeyEvent> {

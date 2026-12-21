@@ -92,20 +92,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
             }
         }
         WM_IME_REQUEST if wparam as u32 == IMR_CONFIRMRECONVERTSTRING && lparam != 0 => {
-            WINDOWS.with_borrow_mut(|all| {
-                let Some(w) = all.get_mut(&(hwnd as usize)) else { return };
-                let Some(text) = &w.text else { return };
+            return WINDOWS.with_borrow_mut(|all| {
+                let Some(w) = all.get_mut(&(hwnd as usize)) else { return 0 };
+                let Some(text) = &w.text else { return 0 };
                 // SAFETY: the input method's RECONVERTSTRING, as this window wrote it.
                 let rs = unsafe { &*(lparam as *const RECONVERTSTRING) };
-                let units: Vec<u16> = text.text.encode_utf16().collect();
-                let from = (rs.dwCompStrOffset / 2) as usize;
-                let to = from + rs.dwCompStrLen as usize;
-                if to <= units.len() {
-                    let byte = |u: usize| String::from_utf16_lossy(&units[..u]).len();
-                    w.select = Some(text.start + byte(from)..text.start + byte(to));
-                }
+                w.select = reconversion_range(text, rs.dwCompStrOffset, rs.dwCompStrLen);
+                isize::from(w.select.is_some())
             });
-            return 1;
         }
         WM_NCDESTROY => {
             WINDOWS.with_borrow_mut(|all| { all.remove(&(hwnd as usize)); });
@@ -116,6 +110,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
     }
     // SAFETY: the next procedure in this window's chain.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+// An offset into a surrogate pair has no corresponding UTF-8 boundary.
+fn byte_at(units: &[u16], end: usize) -> Option<usize> {
+    char::decode_utf16(units.get(..end)?.iter().copied())
+        .try_fold(0, |n, ch| Some(n + ch.ok()?.len_utf8()))
+}
+
+fn reconversion_range(text: &ImeText, offset: u32, length: u32) -> Option<Range<usize>> {
+    if offset & 1 != 0 { return None; }
+    let units: Vec<_> = text.text.encode_utf16().collect();
+    let start = (offset / 2) as usize;
+    let end = start.checked_add(length as usize)?;
+    Some(text.start + byte_at(&units, start)?..text.start + byte_at(&units, end)?)
+}
+
+#[cfg(test)]
+#[test]
+fn reconversion_uses_byte_offsets_and_utf16_lengths() {
+    let text = ImeText { text: "a🐟本".into(), start: 7, selection: 0..0 };
+    assert_eq!(reconversion_range(&text, 2, 2), Some(8..12));
+    assert_eq!(reconversion_range(&text, 6, 1), Some(12..15));
+    for (off, len) in [(1, 1), (2, 1), (4, 1), (6, u32::MAX)] {
+        assert_eq!(reconversion_range(&text, off, len), None);
+    }
 }
 
 /// The composition string's clauses: byte ranges from `GCS_COMPCLAUSE`'s UTF-16 boundaries,
@@ -138,13 +157,12 @@ unsafe fn read_clauses(hwnd: HWND) -> Option<(String, Vec<Clause>)> {
         let units: Vec<u16> = comp.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
         let text = String::from_utf16(&units).ok()?;
         let bounds: Vec<usize> = clause.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect();
-        let byte = |u: usize| String::from_utf16_lossy(&units[..u.min(units.len())]).len();
-        let clauses = bounds.windows(2).filter(|w| w[0] < w[1] && w[1] <= units.len()).map(|w| {
-            let c = Clause::new(byte(w[0])..byte(w[1]));
-            match attr.get(w[0]).map(|&a| a as u32) {
+        let clauses = bounds.windows(2).filter(|w| w[0] < w[1] && w[1] <= units.len()).filter_map(|w| {
+            let c = Clause::new(byte_at(&units, w[0])?..byte_at(&units, w[1])?);
+            Some(match attr.get(w[0]).map(|&a| a as u32) {
                 Some(ATTR_TARGET_CONVERTED | ATTR_TARGET_NOTCONVERTED) => c.target(),
                 _ => c,
-            }
+            })
         }).collect();
         Some((text, clauses))
     }

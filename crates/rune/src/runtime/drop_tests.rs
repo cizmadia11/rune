@@ -53,6 +53,22 @@ fn dropped(rt: &Runtime<Drops>) -> Vec<(&'static str, Vec<&str>)> {
 }
 
 #[test]
+fn failed_shell_read_ends_hover_and_never_publishes_the_preview() {
+    let mut rt = Runtime::new(Drops::default(), |s, cx| {
+        view(s, cx).on_drop_read_error(|s: &mut Drops, _| s.dropped.push(("failed", vec![])))
+    }, (400.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let at = Some((50.0, 50.0));
+    rt.drag_files(files(&["a.png", "b.png"]), at);
+    rt.frame(0.0);
+    rt.drop_read_error(at);
+    rt.frame(0.0);
+    assert_eq!(rt.state.hover, [("inner", true), ("inner", false)]);
+    assert_eq!(dropped(&rt), [("failed", vec![])]);
+    assert!(!rt.dragging_files());
+}
+
+#[test]
 fn the_innermost_accepting_target_takes_the_drop() {
     let mut rt = run(true);
     drop_at(&mut rt, &["a.png"], (50.0, 50.0));

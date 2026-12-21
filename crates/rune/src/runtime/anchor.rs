@@ -48,10 +48,15 @@ pub(crate) fn anchor_position(a: &Anchor, t: [f32; 4], size: (f32, f32), vp: (f3
         Align::Start if *pos + len > room - margin && hi - len >= margin => *pos = hi - len,
         _ => {}
     }
-    *pos = pos.clamp(margin, (room - len - margin).max(margin));
-    // Along the main axis only keep the start edge inside; a long list may run off the far end
-    // (`El::anchored_fit` bounds it instead).
-    if vertical { y = y.max(margin) } else { x = x.max(margin) }
+    // When neither side fits, allow overlap with the trigger before clipping a surface.
+    // Truly oversized content still needs anchored_fit for a scrolling viewport.
+    let keep = |p: f32, spare: f32| {
+        if spare < 0.0 { return margin; }
+        let pad = margin.min(spare * 0.5);
+        p.clamp(pad, spare - pad)
+    };
+    x = if !vertical && w > vp.0 { x.max(margin) } else { keep(x, vp.0 - w) };
+    y = if vertical && h > vp.1 { y.max(margin) } else { keep(y, vp.1 - h) };
     if a.round {
         // `Math.round`: halves go up.
         return ((x + 0.5).floor(), (y + 0.5).floor());

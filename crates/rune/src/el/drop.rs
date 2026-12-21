@@ -12,6 +12,7 @@ pub(crate) type DropFilesFn = Rc<dyn Fn(crate::states::States<'_>, &[std::path::
 #[derive(Clone, Default)]
 pub(crate) struct DropSpec {
     pub on_drop: Option<DropFilesFn>,
+    pub on_read_error: Option<crate::el::PressFn>,
     pub accepts: Option<AcceptsFn>,
     pub on_hover: Option<DropHoverFn>,
     pub on_reject: Option<DropFilesFn>,
@@ -62,6 +63,13 @@ impl El {
     /// has no paths to give. Headless scripts drop files with `drop_files` events.
     pub fn on_drop_files<S: 'static>(mut self, f: impl Fn(&mut S, &[std::path::PathBuf], &mut Tx) + 'static) -> Self {
         self.handlers.drop.get_or_insert_default().on_drop = Some(Rc::new(move |s, files, tx| f(downcast::<S>(s), files, tx)));
+        self
+    }
+    /// Windows could not read the entire shell file list at drop time. The innermost
+    /// registered handler at the drop point can clear stale selections or report the
+    /// failure. No file or rejection handler receives partial names.
+    pub fn on_drop_read_error<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.handlers.drop.get_or_insert_default().on_read_error = Some(Rc::new(move |s, tx| f(downcast::<S>(s), tx)));
         self
     }
     /// Only the files `accepts` returns true for reach this element's [`El::on_drop_files`]. A

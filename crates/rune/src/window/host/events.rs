@@ -99,6 +99,8 @@ impl Host {
                 }
                 FileStep::Move(p) => rt.drag_files_to(Some(view_at(p))),
                 FileStep::Drop(paths, Some(p)) => { rt.drop_files(paths, Some(view_at(p))); true }
+                #[cfg(windows)]
+                FileStep::ReadFailed(p) => { rt.drop_read_error(Some(view_at(p))); true }
                 FileStep::Drop(paths, None) => {
                     // A drop with no drag before it (Windows' WM_DROPFILES) samples too.
                     let pointer = f.pointer.take().unwrap_or_else(crate::input::drop_pointer::DropPointer::new);

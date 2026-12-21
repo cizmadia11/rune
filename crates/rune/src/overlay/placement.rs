@@ -7,35 +7,52 @@ use super::{Placement, ScreenEdge};
 use crate::el::Align;
 use crate::{DisplayTarget, OverlayOptions};
 
-/// On the primary screen's top or bottom edge, `margin` points in, centred or `inset` points
+/// On the selected screen's top or bottom edge, `margin` points in, centred or `inset` points
 /// from a side.
 pub(super) fn position(event_loop: &ActiveEventLoop, at: Placement, options: &OverlayOptions) -> Option<PhysicalPosition<i32>> {
     let monitor = monitor(event_loop, &options.display)?;
     let scale = monitor.scale_factor();
     let (origin, area) = (monitor.position(), monitor.size());
-    if options.placement.is_some() {
+    let at = if let Some(crate::OverlayPlacement::Edge { edge, margin, align, inset }) = options.placement {
+        Placement { edge, margin, align, inset, ..at }
+    } else if options.placement.is_some() {
         let r = crate::overlay::options::local_rect(at, options.placement, (area.width as f32 / scale as f32, area.height as f32 / scale as f32));
         return Some(PhysicalPosition::new(origin.x + (r[0] as f64 * scale).round() as i32, origin.y + (r[1] as f64 * scale).round() as i32));
-    }
+    } else { at };
+    let bounds = [origin.x, origin.y, origin.x + area.width as i32, origin.y + area.height as i32];
+    #[cfg(windows)]
+    let bounds = crate::platform::win32::work_area(&monitor).unwrap_or(bounds);
+    Some(edge_position(at, scale, bounds))
+}
+
+fn edge_position(at: Placement, scale: f64, [left, top, right, bottom]: [i32; 4]) -> PhysicalPosition<i32> {
     let px = |v: f32| (v as f64 * scale).round() as i32;
-    let (w, h) = (px(at.size.0), px(at.size.1));
+    let w = px(at.size.0).clamp(0, right - left);
+    let h = px(at.size.1).clamp(0, bottom - top);
     let x = match at.align {
-        Align::Start => origin.x + px(at.inset),
-        Align::Center => origin.x + (area.width as i32 - w) / 2,
-        Align::End => origin.x + area.width as i32 - w - px(at.inset),
+        Align::Start => left.saturating_add(px(at.inset)),
+        Align::Center => left + (right - left - w) / 2,
+        Align::End => (right - w).saturating_sub(px(at.inset)),
     };
-    #[allow(unused_mut)]
-    let (mut top, mut bottom) = (origin.y, origin.y + area.height as i32);
-    // Inside the taskbar and app bars of whichever Windows display it's on.
-    #[cfg(target_os = "windows")]
-    if let Some(work) = crate::platform::win32::work_area(&monitor) {
-        (top, bottom) = work;
-    }
     let y = match at.edge {
-        ScreenEdge::Top => top + px(at.margin),
-        ScreenEdge::Bottom => bottom - h - px(at.margin),
+        ScreenEdge::Top => top.saturating_add(px(at.margin)),
+        ScreenEdge::Bottom => (bottom - h).saturating_sub(px(at.margin)),
     };
-    Some(PhysicalPosition::new(x, y))
+    PhysicalPosition::new(x.clamp(left, right - w), y.clamp(top, bottom - h))
+}
+
+#[cfg(test)]
+#[test]
+fn edge_respects_negative_monitor_origin_and_side_taskbar() {
+    let at = Placement { size: (201.0, 101.0), edge: ScreenEdge::Bottom, margin: -5.0, align: Align::End, inset: -9.0 };
+    for scale in [1.0_f64, 1.25, 1.5, 2.0] {
+        let bounds = [-1880, -300, 0, 720];
+        let p = edge_position(at, scale, bounds);
+        assert_eq!(p.x + (201.0 * scale).round() as i32, 0);
+        assert_eq!(p.y + (101.0 * scale).round() as i32, 720);
+        let p = edge_position(Placement { edge: ScreenEdge::Top, align: Align::Start, ..at }, scale, bounds);
+        assert_eq!((p.x, p.y), (-1880, -300));
+    }
 }
 
 pub(super) fn monitor(event_loop: &ActiveEventLoop, target: &DisplayTarget) -> Option<winit::monitor::MonitorHandle> {

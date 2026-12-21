@@ -209,6 +209,8 @@ impl<S: 'static> Runtime<S> {
     pub fn drag_files_leave(&mut self) { self.core_mut().drag_files_leave(); }
     #[inline(always)]
     pub fn drop_files(&mut self, paths: Vec<PathBuf>, at: Option<(f32, f32)>) { self.core_mut().drop_files(paths, at); }
+    /// Simulate a failed native file list read at the drop point.
+    pub fn drop_read_error(&mut self, at: Option<(f32, f32)>) { self.core_mut().drop_read_error(at); }
     #[inline(always)]
     pub fn dragging_files(&self) -> bool { self.core().dragging_files() }
     #[inline(always)]

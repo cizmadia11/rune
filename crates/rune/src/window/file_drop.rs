@@ -23,6 +23,8 @@ pub(crate) enum FileStep {
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     Move((f32, f32)),
     Drop(Vec<PathBuf>, Option<(f32, f32)>),
+    #[cfg(windows)]
+    ReadFailed((f32, f32)),
     Leave,
 }
 

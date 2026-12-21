@@ -127,14 +127,31 @@ fn paths(data: Option<&IDataObject>) -> Vec<PathBuf> {
         use windows_sys::Win32::UI::Shell::DragQueryFileW;
         let drop = medium.u.hGlobal.0 as windows_sys::Win32::UI::Shell::HDROP;
         let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
-        let out = (0..count).filter_map(|i| {
-            let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            (DragQueryFileW(drop, i, buf.as_mut_ptr(), buf.len() as u32) as usize == len).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])))
-        }).collect();
+        let out = read_batch(count, |i, buf| {
+            let ptr = if buf.is_empty() { std::ptr::null_mut() } else { buf.as_mut_ptr() };
+            DragQueryFileW(drop, i, ptr, buf.len() as u32)
+        });
         ReleaseStgMedium(&mut medium);
-        out
+        out.unwrap_or_default()
     }
+}
+
+// A short read invalidates the entire drag. Leave room for a sentinel beyond the
+// terminator so a longer second read cannot look like a successful truncated one.
+fn read_batch(count: u32, mut query: impl FnMut(u32, &mut [u16]) -> u32) -> Option<Vec<PathBuf>> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buf = Vec::new();
+    (0..count).map(|i| {
+        let len = query(i, &mut []);
+        if len == 0 { return None; }
+        buf.resize(len.checked_add(2)? as usize, 0);
+        buf.fill(u16::MAX);
+        if query(i, &mut buf) != len || buf[len as usize] != 0 { return None; }
+        let name = &buf[..len as usize];
+        (!name.contains(&0)).then(|| PathBuf::from(OsString::from_wide(name)))
+    }).collect()
 }
 
 fn effect(out: *mut DROPEFFECT, files: bool) {
@@ -173,12 +190,19 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> windows::core::Result<()> {
+        let entered = self.files();
         let files = paths(data.as_ref());
         self.set_files(false);
         effect(out, !files.is_empty());
         if !files.is_empty() {
             push(self.hwnd, FileStep::Drop(files, Some(self.at(pt))));
+        } else if entered {
+            push(self.hwnd, FileStep::ReadFailed(self.at(pt)));
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "drop_target_tests.rs"]
+mod tests;

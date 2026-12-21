@@ -13,7 +13,8 @@ pub(crate) enum FileEvent {
     /// The drag moved over a target that follows it (`El::on_drop_move`); it runs as a hover
     /// at the drag's latest point.
     Move,
-    Drop(Vec<PathBuf>, Option<(f32, f32)>),
+    /// None means the native read failed, distinct from a successful empty drop.
+    Drop(Option<Vec<PathBuf>>, Option<(f32, f32)>),
     Leave,
 }
 
@@ -143,7 +144,12 @@ impl RuntimeCore {
     /// ignored.
     pub fn drop_files(&mut self, paths: Vec<PathBuf>, at: Option<(f32, f32)>) {
         self.pointer.file_drag.over = None;
-        self.frame.queue.push(Action::Files(FileEvent::Drop(paths, at)));
+        self.frame.queue.push(Action::Files(FileEvent::Drop(Some(paths), at)));
+    }
+
+    pub fn drop_read_error(&mut self, at: Option<(f32, f32)>) {
+        self.pointer.file_drag.over = None;
+        self.frame.queue.push(Action::Files(FileEvent::Drop(None, at)));
     }
 
     /// A file drag is over the window. Hosts whose platform reports no drag positions sample
@@ -187,7 +193,7 @@ impl RuntimeCore {
     /// While a modal is open its root stands in for the window's, and a point outside it
     /// reaches nothing, as a drop on the dimmed window behind a sheet does. A point outside the
     /// window reaches nothing; a drop without a position goes to the root.
-    fn drop_target(&self, paths: &[PathBuf], at: Option<(f32, f32)>) -> Option<Target> {
+    fn drop_target(&self, paths: Option<&[PathBuf]>, at: Option<(f32, f32)>) -> Option<Target> {
         let ok = |id: NodeId| self.tree.node_index.get(&id).copied()
             .filter(|&i| i < self.tree.nodes.len() && !self.subtree_exiting(i) && self.allowed(i));
         let start = match at {
@@ -205,13 +211,16 @@ impl RuntimeCore {
             .filter(|&i| self.allowed(i) && !self.subtree_exiting(i))
             .find_map(|i| {
                 let drop = self.tree.nodes[i].handlers.drop.as_ref()?;
+                let Some(paths) = paths else {
+                    return drop.on_read_error.as_ref().map(|_| Target { i, files: Vec::new(), rejected: Vec::new() });
+                };
                 let (files, rejected) = drop.split(paths);
                 (!files.is_empty() || (!rejected.is_empty() && drop.claims_rejects())).then_some(Target { i, files, rejected })
             })
     }
 
     fn drop_aim(&self, paths: &[PathBuf], at: Option<(f32, f32)>) -> Option<Aim> {
-        self.drop_target(paths, at).map(|t| (self.tree.nodes[t.i].path.clone(), !t.files.is_empty()))
+        self.drop_target(Some(paths), at).map(|t| (self.tree.nodes[t.i].path.clone(), !t.files.is_empty()))
     }
 
     fn drop_hover_fn(&self, (path, accepted): &Aim) -> Option<DropHoverFn> {
@@ -283,12 +292,16 @@ impl RuntimeCore {
             }
             FileEvent::Leave => self.set_drop_hover(app, None, None, tx),
             FileEvent::Drop(paths, at) => {
-                let target = self.drop_target(&paths, at);
+                let target = self.drop_target(paths.as_deref(), at);
                 let mut ran = self.set_drop_hover(app, None, None, tx);
                 let Some(Target { i, files, rejected }) = target else { return ran };
                 let Some(drop) = self.tree.nodes[i].handlers.drop.as_deref().cloned() else { return ran };
                 let path = self.tree.nodes[i].path.clone();
                 tx.drop_point = self.drop_point(&path, at);
+                if paths.is_none() && let Some(f) = drop.on_read_error {
+                    f(app.states(), tx);
+                    ran = true;
+                }
                 if !files.is_empty() && let Some(f) = drop.on_drop {
                     self.trace_event(format_args!("drop-files:{}:{path}", files.len()));
                     f(app.states(), &files, tx);

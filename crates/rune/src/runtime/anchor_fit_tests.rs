@@ -32,6 +32,14 @@ fn menu(s: S) -> [f32; 4] {
 }
 
 #[test]
+fn neither_side_fits_but_the_popover_fits_inside_the_window() {
+    for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+        let [x, y, right, bottom] = crate::anchor_rect([150.0, 130.0, 250.0, 170.0], (308.0, 240.0), side, Align::Start, 4.0, (320.0, 300.0));
+        assert!(x >= 0.0 && y >= 0.0 && right <= 320.0 && bottom <= 300.0);
+    }
+}
+
+#[test]
 fn a_list_that_fits_below_is_left_alone() {
     let r = menu(S { top: 20.0, rows: 5, fit: true });
     assert_eq!((r[1], r[3]), (54.0, 100.0));

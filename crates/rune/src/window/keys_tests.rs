@@ -57,3 +57,45 @@ fn dvorak_paste_uses_the_logical_character_not_the_physical_period() {
     rt.frame(0.0);
     assert_eq!(rt.state.edit.text, "Dictated reply");
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_text_and_ime_survive_select_copy_cut_undo_redo_and_paste() {
+    let mut rt = Runtime::new(Field::default(), field, (200.0, 40.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("reply").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    let fallback = WKey::Character("a".into());
+    let dictated = "a 🐟 café";
+    assert!(committed_text(&fallback, Some("a"), ModifiersState::CONTROL).is_none());
+    rt.key(committed_text(&fallback, Some(dictated), ModifiersState::empty()).unwrap());
+    rt.frame(0.0);
+    rt.ime(crate::Ime::Commit("日本".into()));
+    rt.frame(0.0);
+    let expected = "a 🐟 café日本";
+    assert_eq!(rt.state.edit.text, expected);
+    let command = |rt: &mut Runtime<Field>, key, letter: &str| {
+        let logical = map_key(&WKey::Character(letter.into()), ModifiersState::CONTROL).unwrap();
+        rt.physical_with_fallback(PhysicalInput::Key {
+            key, mods: logical.mods, pressed: true, repeat: false,
+        }, Some(logical));
+        rt.frame(0.0);
+    };
+    command(&mut rt, PhysicalKeyCode::KeyA, "a");
+    assert_eq!(rt.state.edit.selected(), expected);
+    command(&mut rt, PhysicalKeyCode::KeyC, "c");
+    assert_eq!(rt.copy_request.as_ref().unwrap().content().text(), expected);
+    command(&mut rt, PhysicalKeyCode::KeyX, "x");
+    assert!(rt.state.edit.text.is_empty());
+    command(&mut rt, PhysicalKeyCode::KeyZ, "z");
+    assert_eq!(rt.state.edit.text, expected);
+    command(&mut rt, PhysicalKeyCode::KeyY, "y");
+    assert!(rt.state.edit.text.is_empty());
+    command(&mut rt, PhysicalKeyCode::KeyV, "v");
+    let target = rt.edit.paste_request.take().expect("paste request");
+    rt.paste_result(target, crate::ClipboardContent::new(expected));
+    rt.frame(0.0);
+    assert_eq!(rt.state.edit.text, expected);
+}

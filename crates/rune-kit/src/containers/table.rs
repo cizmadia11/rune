@@ -486,6 +486,17 @@ pub struct TableStyle {
 }
 
 impl TableStyle {
+    /// Compact data rows with the kit's typography, selection and divider colours.
+    pub fn dense(k: &Kit) -> Self {
+        let style = Self::from_kit(k);
+        Self {
+            row_height: 22.0_f32.max(style.font.line_px().max(style.mono.line_px()).ceil() + 2.0),
+            header_height: 24.0_f32.max(style.header_font.line_px().ceil() + 2.0),
+            cell_pad: 6.0,
+            ..style
+        }
+    }
+
     pub fn from_kit(k: &Kit) -> TableStyle {
         let c = &k.c;
         TableStyle {
@@ -511,6 +522,18 @@ type IdAt<'a> = dyn Fn(usize) -> Cow<'a, str> + 'a;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_rows_keep_the_active_palette_and_fit_text() {
+        for dark in [true, false] {
+            let kit = Kit::neutral(dark);
+            let dense = TableStyle::dense(&kit);
+            assert_eq!(dense.rule, kit.c.border_weak);
+            assert_eq!(dense.text, kit.c.text_base);
+            assert!(dense.row_height >= dense.font.line_px().max(dense.mono.line_px()));
+            assert!(dense.row_height < TableStyle::from_kit(&kit).row_height);
+        }
+    }
 
     #[test]
     fn a_column_clamps_to_its_bounds() {

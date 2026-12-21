@@ -2,7 +2,7 @@ use std::char;
 use std::ffi::OsString;
 use std::mem::MaybeUninit;
 use std::os::windows::ffi::OsStringExt;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU16, AtomicU32};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Mutex, MutexGuard};
 
@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_DECIMAL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_F4, VK_HOME, VK_INSERT,
     VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_MULTIPLY, VK_NEXT, VK_NUMLOCK,
     VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7,
-    VK_NUMPAD8, VK_NUMPAD9, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
+    VK_NUMPAD8, VK_NUMPAD9, VK_PACKET, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
     VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SUBTRACT, VK_UP,
 };
 use windows_sys::Win32::UI::TextServices::HKL;
@@ -63,15 +63,36 @@ pub struct MessageAsKeyEvent {
 /// Key release messages are a bit different due to the fact that they don't contribute to
 /// text input. The "sequence" only consists of one WM_KEYUP / WM_SYSKEYUP event.
 pub struct KeyEventBuilder {
+    // SendInput can send one VK_PACKET key press per UTF-16 unit.
+    packet_high: AtomicU16,
     event_info: Mutex<Option<PartialKeyEventInfo>>,
     pending: PendingEventQueue<MessageAsKeyEvent>,
 }
 impl Default for KeyEventBuilder {
     fn default() -> Self {
-        KeyEventBuilder { event_info: Mutex::new(None), pending: Default::default() }
+        KeyEventBuilder {
+            packet_high: AtomicU16::new(0),
+            event_info: Mutex::new(None),
+            pending: Default::default(),
+        }
     }
 }
 impl KeyEventBuilder {
+    fn packet_unit(&self, unit: u16, text: &mut Vec<u16>) {
+        if (0xd800..=0xdbff).contains(&unit) {
+            self.packet_high.store(unit, Relaxed);
+            return;
+        }
+        let first = self.packet_high.swap(0, Relaxed);
+        if (0xdc00..=0xdfff).contains(&unit) {
+            if first == 0 {
+                return;
+            }
+            text.push(first);
+        }
+        text.push(unit);
+    }
+
     /// Call this function for every window message.
     /// Returns Some() if this window message completes a KeyEvent.
     /// Returns None otherwise.
@@ -98,12 +119,16 @@ impl KeyEventBuilder {
                     MatchResult::MessagesToDispatch(self.pending.complete_multi(key_events))
                 },
                 WM_KILLFOCUS => {
+                    self.packet_high.store(0, Relaxed);
                     // synthesize keyup events
                     let kbd_state = get_kbd_state();
                     let key_events = Self::synthesize_kbd_state(ElementState::Released, &kbd_state);
                     MatchResult::MessagesToDispatch(self.pending.complete_multi(key_events))
                 },
                 WM_KEYDOWN | WM_SYSKEYDOWN => {
+                    if wparam as VIRTUAL_KEY != VK_PACKET {
+                        self.packet_high.store(0, Relaxed);
+                    }
                     if msg_kind == WM_SYSKEYDOWN && wparam as VIRTUAL_KEY == VK_F4 {
                         // Don't dispatch Alt+F4 to the application.
                         // This is handled in `event_loop.rs`
@@ -179,9 +204,9 @@ impl KeyEventBuilder {
                     let is_high_surrogate = (0xd800..=0xdbff).contains(&wparam);
                     let is_low_surrogate = (0xdc00..=0xdfff).contains(&wparam);
 
-                    let is_utf16 = is_high_surrogate || is_low_surrogate;
-
-                    if is_utf16 {
+                    if let Some(info) = event_info.as_mut().filter(|i| i.vkey == VK_PACKET) {
+                        self.packet_unit(wparam as u16, &mut info.utf16parts);
+                    } else if is_high_surrogate || is_low_surrogate {
                         if let Some(ev_info) = event_info.as_mut() {
                             ev_info.utf16parts.push(wparam as u16);
                         }
@@ -510,7 +535,12 @@ impl PartialKeyEventInfo {
         } else {
             new_ex_scancode(lparam_struct.scancode, lparam_struct.extended)
         };
-        let physical_key = scancode_to_physicalkey(scancode as u32);
+        let physical_key = if vkey == VK_PACKET {
+            // The injected Unicode unit is not a hardware scan code.
+            PhysicalKey::Unidentified(NativeKeyCode::Unidentified)
+        } else {
+            scancode_to_physicalkey(scancode as u32)
+        };
         let location = get_location(scancode, layout.hkl as HKL);
 
         let kbd_state = get_kbd_state();
@@ -1240,4 +1270,17 @@ pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
         0xe030 => KeyCode::AudioVolumeUp,
         _ => return PhysicalKey::Unidentified(NativeKeyCode::Windows(scancode as u16)),
     })
+}
+
+#[test]
+fn packet_pairs_survive_separate_key_presses_without_crossing_windows() {
+    let window = KeyEventBuilder::default();
+    let mut text = Vec::new();
+    window.packet_unit(0xd83d, &mut text);
+    assert!(text.is_empty());
+    KeyEventBuilder::default().packet_unit(0xdc1f, &mut text);
+    assert!(text.is_empty());
+    window.packet_unit(0xdc1f, &mut text);
+    window.packet_unit(0x20, &mut text);
+    assert_eq!(String::from_utf16(&text).unwrap(), "🐟 ");
 }

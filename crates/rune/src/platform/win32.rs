@@ -494,17 +494,20 @@ fn raise_levels() {
     }
 }
 
-/// `monitor`'s work area (without its taskbar and app bars) as top and bottom, in physical
+/// `monitor`'s work area (without its taskbar and app bars) as left, top, right, bottom in physical
 /// desktop pixels.
 #[allow(unsafe_code)]
-pub(crate) fn work_area(monitor: &winit::monitor::MonitorHandle) -> Option<(i32, i32)> {
+pub(crate) fn work_area(monitor: &winit::monitor::MonitorHandle) -> Option<[i32; 4]> {
     use winit::platform::windows::MonitorHandleExtWindows;
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     // SAFETY: MONITORINFO is plain data; all zeros is valid before cbSize is set.
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     // SAFETY: GetMonitorInfoW fills `info`, whose cbSize says which struct it is.
-    (unsafe { GetMonitorInfoW(monitor.hmonitor() as _, &mut info) } != 0).then_some((info.rcWork.top, info.rcWork.bottom))
+    (unsafe { GetMonitorInfoW(monitor.hmonitor() as _, &mut info) } != 0).then(|| {
+        let r = info.rcWork;
+        [r.left, r.top, r.right, r.bottom]
+    })
 }
 
 /// Destroys this thread's windows at once, for a fast exit: each gets the default window procedure

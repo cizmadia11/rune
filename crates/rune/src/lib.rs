@@ -16,6 +16,7 @@ mod open_url;
 mod overlay;
 mod platform;
 mod popup_menu;
+mod print_dialog;
 mod quit;
 mod shortcuts;
 mod states;
