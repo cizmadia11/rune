@@ -4,7 +4,12 @@ use winit::keyboard::{Key as WKey, ModifiersState};
 use crate::edit::{Key, KeyEvent, Mods};
 
 pub(crate) fn map_mods(m: ModifiersState) -> Mods {
-    crate::input::key_table::mods_from_keys(m.shift_key(), m.control_key(), m.alt_key(), m.super_key())
+    crate::input::key_table::mods_from_keys(
+        m.shift_key(),
+        m.control_key(),
+        m.alt_key(),
+        m.super_key(),
+    )
 }
 
 pub(crate) fn map_key(key: &WKey, m: ModifiersState) -> Option<KeyEvent> {
@@ -14,7 +19,12 @@ pub(crate) fn map_key(key: &WKey, m: ModifiersState) -> Option<KeyEvent> {
         // Windows treats Left Ctrl + Left Alt as AltGr: a character typed with both is text
         // ("@" on a German layout's Q), not a chord. A chord that types nothing comes through
         // `map_key_event`'s fallback instead.
-        WKey::Character(c) if mods.cmd && c != " " && c.chars().count() == 1 && !(cfg!(target_os = "windows") && mods.ctrl && mods.alt) => {
+        WKey::Character(c)
+            if mods.cmd
+                && c != " "
+                && c.chars().count() == 1
+                && !(cfg!(target_os = "windows") && mods.ctrl && mods.alt) =>
+        {
             Key::Command(c.chars().next()?.to_ascii_lowercase())
         }
         WKey::Character(c) => Key::Text(c.to_string()),
@@ -31,6 +41,12 @@ pub(crate) fn map_key(key: &WKey, m: ModifiersState) -> Option<KeyEvent> {
 /// follow the key's Latin virtual key and macOS's switch to a Latin layout under ⌘: Ctrl+V
 /// pastes on every layout.
 pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -> Option<KeyEvent> {
+    #[cfg(windows)]
+    if event.state.is_pressed()
+        && let Some(text) = committed_text(&event.logical_key, event.text.as_deref(), m)
+    {
+        return Some(text);
+    }
     let mut ev = map_key(&event.logical_key, m).or_else(|| unidentified(event, m))?;
     if !cfg!(target_os = "macos")
         && let Key::Command(c) = ev.key
@@ -43,17 +59,50 @@ pub(crate) fn map_key_event(event: &winit::event::KeyEvent, m: ModifiersState) -
     Some(ev)
 }
 
+// winit's logical key can be a single fallback character even when Windows
+// delivered several graphemes (dead keys or dictation) in the text payload.
+#[cfg(windows)]
+fn committed_text(key: &WKey, text: Option<&str>, m: ModifiersState) -> Option<KeyEvent> {
+    let text = text?;
+    let mods = map_mods(m);
+    if (mods.ctrl && !mods.alt)
+        || mods.logo
+        || text.is_empty()
+        || text.chars().any(char::is_control)
+    {
+        return None;
+    }
+    match key {
+        WKey::Unidentified(_) | WKey::Character(_) => Some(KeyEvent {
+            key: Key::Text(text.into()),
+            mods,
+        }),
+        _ => None,
+    }
+}
+
 fn unidentified(event: &winit::event::KeyEvent, m: ModifiersState) -> Option<KeyEvent> {
-    let WKey::Unidentified(_) = event.logical_key else { return None };
+    let WKey::Unidentified(_) = event.logical_key else {
+        return None;
+    };
     let mods = map_mods(m);
     // Ctrl+Pause is Break, which Windows names `VK_CANCEL` and winit leaves unnamed: it arrives as
     // Ctrl+Pause, so a terminal can send Ctrl+Break.
     if event.physical_key == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Pause) {
-        return Some(KeyEvent { key: Key::Pause, mods });
+        return Some(KeyEvent {
+            key: Key::Pause,
+            mods,
+        });
     }
-    if !(mods.cmd || mods.ctrl) { return None; }
+    if !(mods.cmd || mods.ctrl) {
+        return None;
+    }
     let c = key_base(event).filter(|c| !c.is_control() && *c != ' ')?;
-    let key = if mods.cmd { Key::Command(c.to_ascii_lowercase()) } else { Key::Text(c.to_string()) };
+    let key = if mods.cmd {
+        Key::Command(c.to_ascii_lowercase())
+    } else {
+        Key::Text(c.to_string())
+    };
     Some(KeyEvent { key, mods })
 }
 
@@ -65,13 +114,19 @@ pub(crate) fn key_base(event: &winit::event::KeyEvent) -> Option<char> {
         use winit::keyboard::NamedKey;
         use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
         match event.key_without_modifiers() {
-            WKey::Character(s) => { let mut c = s.chars(); c.next().filter(|_| c.next().is_none()) }
+            WKey::Character(s) => {
+                let mut c = s.chars();
+                c.next().filter(|_| c.next().is_none())
+            }
             WKey::Named(NamedKey::Space) => Some(' '),
             _ => None,
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    { let _ = event; None }
+    {
+        let _ = event;
+        None
+    }
 }
 
 #[cfg(test)]
@@ -86,10 +141,16 @@ mod tests {
     #[test]
     fn keys_that_type_nothing_reach_handlers() {
         for (named, key) in [
-            (NamedKey::ScrollLock, Key::ScrollLock), (NamedKey::Pause, Key::Pause), (NamedKey::ContextMenu, Key::ContextMenu),
-            (NamedKey::PrintScreen, Key::PrintScreen), (NamedKey::Insert, Key::Insert),
+            (NamedKey::ScrollLock, Key::ScrollLock),
+            (NamedKey::Pause, Key::Pause),
+            (NamedKey::ContextMenu, Key::ContextMenu),
+            (NamedKey::PrintScreen, Key::PrintScreen),
+            (NamedKey::Insert, Key::Insert),
         ] {
-            assert_eq!(map_key(&WKey::Named(named), ModifiersState::empty()).map(|ev| ev.key.clone()), Some(key));
+            assert_eq!(
+                map_key(&WKey::Named(named), ModifiersState::empty()).map(|ev| ev.key.clone()),
+                Some(key)
+            );
         }
     }
 }

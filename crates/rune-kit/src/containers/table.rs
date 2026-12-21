@@ -392,7 +392,10 @@ impl TableState {
                 return KeyOutcome::Handled;
             }
             NavAction::Escape => return KeyOutcome::Ignored,
-            NavAction::Move { step, extend } => (step.target(at, len, false).unwrap(), extend),
+            NavAction::Move { step, extend } => {
+                let Some(target) = step.target(at, len, false) else { return KeyOutcome::Ignored };
+                (target, extend)
+            }
         };
         let before = self.cursor.clone();
         if extend && self.multi {
@@ -403,11 +406,7 @@ impl TableState {
             self.select(id_at(target).into_owned());
         }
         tx.scroll_into_view_in(self.key.clone(), id_at(target).into_owned());
-        if self.cursor != before {
-            KeyOutcome::Moved
-        } else {
-            KeyOutcome::Handled
-        }
+        if self.cursor != before { KeyOutcome::Moved } else { KeyOutcome::Handled }
     }
 
     fn report_column_width(&mut self, id: &str, width: f32, tx: &mut Tx) {
@@ -437,11 +436,14 @@ impl TableState {
         match d.phase {
             Phase::Down => {
                 let (restore, laid_out) = (self.column_width(id), self.laid_out.get(id).copied());
-                self.resize.press(ColumnDrag { restore, from: restore.or(laid_out).unwrap_or(c.min) }, Some(d.window_point()));
+                self.resize
+                    .press(ColumnDrag { restore, from: restore.or(laid_out).unwrap_or(c.min) }, Some(d.window_point()));
             }
-            Phase::Move => if let Some(drag) = self.resize.moved(d.window_point()).copied() {
-                self.set_column_width(id.clone(), c.clamp(drag.from + d.dx));
-            },
+            Phase::Move => {
+                if let Some(drag) = self.resize.moved(d.window_point()).copied() {
+                    self.set_column_width(id.clone(), c.clamp(drag.from + d.dx));
+                }
+            }
             Phase::Up => match self.resize.release() {
                 Some(ColumnDrag { restore: Some(w), .. }) if d.cancelled() => self.set_column_width(id.clone(), w),
                 Some(_) if d.cancelled() => self.reset_column_width(id),
@@ -462,7 +464,10 @@ enum KeyOutcome {
 /// A drag on a column's edge: the width a cancel puts back (`None`: none of its own), and the
 /// width it started from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ColumnDrag { restore: Option<f32>, from: f32 }
+struct ColumnDrag {
+    restore: Option<f32>,
+    from: f32,
+}
 
 /// A table's metrics and colours. [`TableStyle::from_kit`] takes them from the theme;
 /// `MarkdownStyle::table_like` draws Markdown tables with the same font, padding and rules.
@@ -486,6 +491,17 @@ pub struct TableStyle {
 }
 
 impl TableStyle {
+    /// Compact data rows with the kit's typography, selection and divider colours.
+    pub fn dense(k: &Kit) -> Self {
+        let style = Self::from_kit(k);
+        Self {
+            row_height: 22.0_f32.max(style.font.line_px().max(style.mono.line_px()).ceil() + 2.0),
+            header_height: 24.0_f32.max(style.header_font.line_px().ceil() + 2.0),
+            cell_pad: 6.0,
+            ..style
+        }
+    }
+
     pub fn from_kit(k: &Kit) -> TableStyle {
         let c = &k.c;
         TableStyle {
@@ -511,6 +527,18 @@ type IdAt<'a> = dyn Fn(usize) -> Cow<'a, str> + 'a;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_rows_keep_the_active_palette_and_fit_text() {
+        for dark in [true, false] {
+            let kit = Kit::neutral(dark);
+            let dense = TableStyle::dense(&kit);
+            assert_eq!(dense.rule, kit.c.border_weak);
+            assert_eq!(dense.text, kit.c.text_base);
+            assert!(dense.row_height >= dense.font.line_px().max(dense.mono.line_px()));
+            assert!(dense.row_height < TableStyle::from_kit(&kit).row_height);
+        }
+    }
 
     #[test]
     fn a_column_clamps_to_its_bounds() {

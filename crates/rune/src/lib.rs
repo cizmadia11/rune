@@ -3,8 +3,13 @@
 //! input, scroll viewports, growth stacks, streaming reveals, themes as data, and headless agent
 //! tooling.
 
-#[cfg(all(target_arch = "wasm32", any(feature = "hot", feature = "native-file-dialog")))]
-compile_error!("web does not support Rune's hot or native-file-dialog features; disable them for wasm32");
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "hot", feature = "native-file-dialog")
+))]
+compile_error!(
+    "web does not support Rune's hot or native-file-dialog features; disable them for wasm32"
+);
 
 mod a11y;
 mod app;
@@ -16,6 +21,7 @@ mod open_url;
 mod overlay;
 mod platform;
 mod popup_menu;
+mod print_dialog;
 mod quit;
 mod shortcuts;
 mod states;
@@ -246,6 +252,7 @@ pub use popup_menu::PopupItem;
 pub use popup_menu::PopupMenu;
 pub use popup_menu::PopupMenuError;
 pub use popup_menu::popup_menu_supported;
+pub use print_dialog::PrintContext;
 #[cfg(not(target_arch = "wasm32"))]
 pub use quit::exit_deadline;
 pub use quit::fast_exit;
@@ -419,7 +426,9 @@ pub fn scene_clock() -> SceneClock {
 pub(crate) fn with_scene_clock<T>(clock: SceneClock, f: impl FnOnce() -> T) -> T {
     struct Restore(SceneClock);
     impl Drop for Restore {
-        fn drop(&mut self) { SCENE_CLOCK.set(self.0); }
+        fn drop(&mut self) {
+            SCENE_CLOCK.set(self.0);
+        }
     }
 
     let _restore = Restore(SCENE_CLOCK.replace(clock));

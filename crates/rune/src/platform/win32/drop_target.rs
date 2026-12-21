@@ -13,8 +13,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, POINTL};
-use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium};
+use windows::Win32::System::Com::{
+    DVASPECT_CONTENT, FORMATETC, IDataObject, STGMEDIUM, TYMED_HGLOBAL,
+};
+use windows::Win32::System::Ole::{
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
+    OleInitialize, RegisterDragDrop, ReleaseStgMedium,
+};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::core::{Ref, implement};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -68,15 +73,25 @@ pub(crate) fn install(window: &winit::window::Window) {
         if OleInitialize(None).is_err() {
             return;
         }
-        let target: IDropTarget = Target { hwnd: hwnd.0 as isize }.into();
+        let target: IDropTarget = Target {
+            hwnd: hwnd.0 as isize,
+        }
+        .into();
         RegisterDragDrop(hwnd, &target).ok();
     }
 }
 
 /// What the window's target saw since the last call.
 pub(crate) fn take(window: &winit::window::Window) -> Vec<FileStep> {
-    let Some(hwnd) = hwnd(window) else { return Vec::new() };
-    DESTS.with(|d| d.borrow_mut().get_mut(&(hwnd.0 as isize)).map(|d| std::mem::take(&mut d.steps)).unwrap_or_default())
+    let Some(hwnd) = hwnd(window) else {
+        return Vec::new();
+    };
+    DESTS.with(|d| {
+        d.borrow_mut()
+            .get_mut(&(hwnd.0 as isize))
+            .map(|d| std::mem::take(&mut d.steps))
+            .unwrap_or_default()
+    })
 }
 
 fn push(hwnd: isize, step: FileStep) {
@@ -84,7 +99,12 @@ fn push(hwnd: isize, step: FileStep) {
     // Turns the loop, whose `about_to_wait` drains the step (`Host::flush_files`).
     // SAFETY: a message with no meaning to a window we own.
     unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(hwnd as _, windows_sys::Win32::UI::WindowsAndMessaging::WM_NULL, 0, 0);
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+            hwnd as _,
+            windows_sys::Win32::UI::WindowsAndMessaging::WM_NULL,
+            0,
+            0,
+        );
     }
 }
 
@@ -116,36 +136,108 @@ impl Target {
     }
 }
 
+struct Medium(STGMEDIUM);
+
+impl Drop for Medium {
+    fn drop(&mut self) {
+        // SAFETY: this guard owns the GetData result and releases it exactly once.
+        unsafe { ReleaseStgMedium(&mut self.0) }
+    }
+}
+
+impl Medium {
+    fn hdrop(&self) -> Option<windows_sys::Win32::UI::Shell::HDROP> {
+        if self.0.tymed != TYMED_HGLOBAL.0 as u32 {
+            return None;
+        }
+        // SAFETY: the checked discriminant selects hGlobal.
+        let handle = unsafe { self.0.u.hGlobal.0 };
+        (!handle.is_null()).then_some(handle)
+    }
+}
+
 /// The paths `data` carries as a shell file list (`CF_HDROP`); none for any other drag, or
 /// while the app's own drag is muted.
 fn paths(data: Option<&IDataObject>) -> Vec<PathBuf> {
-    let Some(data) = data.filter(|_| !MUTED.with(|m| m.get())) else { return Vec::new() };
-    let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
-    // SAFETY: a `CF_HDROP` medium holds an HDROP in its HGLOBAL, read and released here.
+    let Some(data) = data.filter(|_| !MUTED.with(|m| m.get())) else {
+        return Vec::new();
+    };
+    let format = FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    // SAFETY: the requested CF_HDROP format lives through GetData. The checked
+    // HGLOBAL remains owned by medium until the last DragQueryFileW returns.
     unsafe {
-        let Ok(mut medium) = data.GetData(&format) else { return Vec::new() };
+        let Ok(result) = data.GetData(&format) else {
+            return Vec::new();
+        };
+        let medium = Medium(result);
         use windows_sys::Win32::UI::Shell::DragQueryFileW;
-        let drop = medium.u.hGlobal.0 as windows_sys::Win32::UI::Shell::HDROP;
+        let Some(drop) = medium.hdrop() else {
+            return Vec::new();
+        };
         let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
-        let out = (0..count).filter_map(|i| {
-            let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            (DragQueryFileW(drop, i, buf.as_mut_ptr(), buf.len() as u32) as usize == len).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])))
-        }).collect();
-        ReleaseStgMedium(&mut medium);
-        out
+        read_batch(count, |i, buf| {
+            let ptr = if buf.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                buf.as_mut_ptr()
+            };
+            DragQueryFileW(drop, i, ptr, buf.len() as u32)
+        })
+        .unwrap_or_default()
     }
+}
+
+// A short read invalidates the entire drag. Leave room for a sentinel beyond the
+// terminator so a longer second read cannot look like a successful truncated one.
+fn read_batch(count: u32, mut query: impl FnMut(u32, &mut [u16]) -> u32) -> Option<Vec<PathBuf>> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buf = Vec::new();
+    (0..count)
+        .map(|i| {
+            let len = query(i, &mut []);
+            if len == 0 {
+                return None;
+            }
+            buf.resize(len.checked_add(2)? as usize, 0);
+            buf.fill(u16::MAX);
+            if query(i, &mut buf) != len || buf[len as usize] != 0 {
+                return None;
+            }
+            let name = &buf[..len as usize];
+            (!name.contains(&0)).then(|| PathBuf::from(OsString::from_wide(name)))
+        })
+        .collect()
 }
 
 fn effect(out: *mut DROPEFFECT, files: bool) {
     if !out.is_null() {
         // SAFETY: OLE's out parameter for the effect the target offers.
-        unsafe { *out = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        unsafe {
+            *out = if files {
+                DROPEFFECT_COPY
+            } else {
+                DROPEFFECT_NONE
+            }
+        };
     }
 }
 
 impl IDropTarget_Impl for Target_Impl {
-    fn DragEnter(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> windows::core::Result<()> {
+    fn DragEnter(
+        &self,
+        data: Ref<IDataObject>,
+        _: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        out: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
         let files = paths(data.as_ref());
         self.set_files(!files.is_empty());
         effect(out, !files.is_empty());
@@ -155,7 +247,12 @@ impl IDropTarget_Impl for Target_Impl {
         Ok(())
     }
 
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> windows::core::Result<()> {
+    fn DragOver(
+        &self,
+        _: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        out: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
         let files = self.files();
         effect(out, files);
         if files {
@@ -172,13 +269,26 @@ impl IDropTarget_Impl for Target_Impl {
         Ok(())
     }
 
-    fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> windows::core::Result<()> {
+    fn Drop(
+        &self,
+        data: Ref<IDataObject>,
+        _: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        out: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        let entered = self.files();
         let files = paths(data.as_ref());
         self.set_files(false);
         effect(out, !files.is_empty());
         if !files.is_empty() {
             push(self.hwnd, FileStep::Drop(files, Some(self.at(pt))));
+        } else if entered {
+            push(self.hwnd, FileStep::ReadFailed(self.at(pt)));
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "drop_target_tests.rs"]
+mod tests;

@@ -1,17 +1,21 @@
 //! Win32 pieces winit 0.30 doesn't expose, for overlays.
 
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use crate::{OverlayInput, OverlayLevel, OverlayOptions, OverlaySupport};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use std::{cell::{Cell, RefCell}, collections::VecDeque, rc::Rc};
-use crate::{OverlayInput, OverlayLevel, OverlayOptions, OverlaySupport};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 mod cloak;
 pub(crate) mod dark_mode;
@@ -23,8 +27,8 @@ mod frame;
 pub(crate) mod jump_list;
 pub(crate) mod occlusion;
 mod placement;
-pub(crate) mod press_point;
 mod pointer;
+pub(crate) mod press_point;
 #[cfg(not(feature = "segmenter-dictionaries"))]
 pub(crate) use rune_text::segmenter;
 pub(crate) mod session_lock;
@@ -38,6 +42,7 @@ pub(crate) use frame::has_window_menu;
 pub(crate) use frame::request_inner_size;
 pub(crate) use frame::window_menu;
 pub(crate) use placement::restore_frame;
+pub(crate) use placement::work_area;
 
 /// Loads a Windows system DLL from System32 only, never from the application directory or CWD.
 /// Rejects names containing path separators or drive prefixes.
@@ -50,11 +55,19 @@ pub(crate) fn load_system_dll(name: &str) -> windows_sys::Win32::Foundation::HMO
     let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     // SAFETY: `wide` is NUL-terminated and `LOAD_LIBRARY_SEARCH_SYSTEM32` restricts the search
     // path to System32.
-    unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) }
+    unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    }
 }
 
 pub(crate) fn hwnd(window: &winit::window::Window) -> Option<HWND> {
-    let RawWindowHandle::Win32(h) = window.window_handle().ok()?.as_raw() else { return None };
+    let RawWindowHandle::Win32(h) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
     Some(h.hwnd.get() as HWND)
 }
 
@@ -69,19 +82,27 @@ pub(crate) fn next_vblank(now: std::time::Instant) -> std::time::Instant {
     if !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return now + std::time::Duration::from_micros(16_667);
     }
-    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
     // SAFETY: plain out-parameters.
     unsafe {
         let mut t: DWM_TIMING_INFO = std::mem::zeroed();
         t.cbSize = size_of::<DWM_TIMING_INFO>() as u32;
         let (mut qpc, mut freq) = (0i64, 0i64);
-        if DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut t) < 0 || t.qpcRefreshPeriod == 0
-            || QueryPerformanceCounter(&mut qpc) == 0 || QueryPerformanceFrequency(&mut freq) == 0 || freq <= 0 {
+        if DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut t) < 0
+            || t.qpcRefreshPeriod == 0
+            || QueryPerformanceCounter(&mut qpc) == 0
+            || QueryPerformanceFrequency(&mut freq) == 0
+            || freq <= 0
+        {
             return now + std::time::Duration::from_micros(16_667);
         }
         let (period, last) = (t.qpcRefreshPeriod as i64, t.qpcVBlank as i64);
         let next = last + ((qpc - last) / period + 1) * period;
-        now + std::time::Duration::from_nanos(((next - qpc).max(0) as i128 * 1_000_000_000 / freq as i128) as u64)
+        now + std::time::Duration::from_nanos(
+            ((next - qpc).max(0) as i128 * 1_000_000_000 / freq as i128) as u64,
+        )
     }
 }
 
@@ -90,7 +111,9 @@ pub(crate) fn next_vblank(now: std::time::Instant) -> std::time::Instant {
 pub(crate) fn screen_reader() -> bool {
     let mut on = 0i32;
     // SAFETY: SPI_GETSCREENREADER writes one BOOL.
-    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut on).cast(), 0) != 0 && on != 0 }
+    unsafe {
+        SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut on).cast(), 0) != 0 && on != 0
+    }
 }
 
 /// Whether the system asks `window` to paint part of itself again (an update region): it threw
@@ -98,7 +121,9 @@ pub(crate) fn screen_reader() -> bool {
 #[allow(unsafe_code)]
 pub(crate) fn repaint_owed(window: &winit::window::Window) -> bool {
     use windows_sys::Win32::Graphics::Gdi::GetUpdateRect;
-    let Some(hwnd) = hwnd(window) else { return false };
+    let Some(hwnd) = hwnd(window) else {
+        return false;
+    };
     // SAFETY: a live window this thread owns; no rectangle asked for.
     unsafe { GetUpdateRect(hwnd, std::ptr::null_mut(), 0) != 0 }
 }
@@ -111,7 +136,16 @@ pub(crate) fn repaint_owed(window: &winit::window::Window) -> bool {
 /// since. Returns how many it raised.
 pub(crate) fn unidle_d3d_threads_soon() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| { std::thread::Builder::new().name("rune-unidle".into()).spawn(|| { unidle_d3d_threads(); std::thread::sleep(std::time::Duration::from_secs(2)); unidle_d3d_threads(); }).ok(); });
+    ONCE.call_once(|| {
+        std::thread::Builder::new()
+            .name("rune-unidle".into())
+            .spawn(|| {
+                unidle_d3d_threads();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                unidle_d3d_threads();
+            })
+            .ok();
+    });
 }
 
 /// This process's threads by name and priority, counted (`name (priority) xN`, unnamed ones as
@@ -120,15 +154,29 @@ pub(crate) fn unidle_d3d_threads_soon() {
 pub(crate) fn threads_summary() -> String {
     let mut seen: Vec<(String, i32, usize)> = Vec::new();
     for_each_own_thread(|thread| {
-        let name = thread_name(thread).filter(|n| !n.is_empty()).unwrap_or_else(|| "?".into());
+        let name = thread_name(thread)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "?".into());
         // SAFETY: a thread handle `for_each_own_thread` opened for querying.
         let priority = unsafe { windows_sys::Win32::System::Threading::GetThreadPriority(thread) };
-        match seen.iter_mut().find(|(n, p, _)| *n == name && *p == priority) {
+        match seen
+            .iter_mut()
+            .find(|(n, p, _)| *n == name && *p == priority)
+        {
             Some(s) => s.2 += 1,
             None => seen.push((name, priority, 1)),
         }
     });
-    seen.iter().map(|(n, p, c)| if *c > 1 { format!("{n} ({p}) x{c}") } else { format!("{n} ({p})") }).collect::<Vec<_>>().join(", ")
+    seen.iter()
+        .map(|(n, p, c)| {
+            if *c > 1 {
+                format!("{n} ({p}) x{c}")
+            } else {
+                format!("{n} ({p})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Raises this process's threads whose name passes `named` and whose priority is under `floor` to
@@ -140,7 +188,10 @@ pub fn raise_threads(named: impl Fn(&str) -> bool, floor: i32) -> usize {
     for_each_own_thread(|thread| {
         // SAFETY: a thread handle `for_each_own_thread` opened for querying and setting.
         unsafe {
-            if GetThreadPriority(thread) < floor && thread_name(thread).is_some_and(|n| named(&n)) && SetThreadPriority(thread, floor) != 0 {
+            if GetThreadPriority(thread) < floor
+                && thread_name(thread).is_some_and(|n| named(&n))
+                && SetThreadPriority(thread, floor) != 0
+            {
                 raised += 1;
             }
         }
@@ -149,7 +200,10 @@ pub fn raise_threads(named: impl Fn(&str) -> bool, floor: i32) -> usize {
 }
 
 fn unidle_d3d_threads() -> usize {
-    raise_threads(|name| name.starts_with("D3D Background Thread"), windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL)
+    raise_threads(
+        |name| name.starts_with("D3D Background Thread"),
+        windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
+    )
 }
 
 /// Calls `f` with a handle to each of this process's threads, open for querying and setting its
@@ -159,14 +213,19 @@ fn unidle_d3d_threads() -> usize {
 fn for_each_own_thread(mut f: impl FnMut(windows_sys::Win32::Foundation::HANDLE)) {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_INFORMATION};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_INFORMATION,
+    };
     type NextThread = unsafe extern "system" fn(HANDLE, HANDLE, u32, u32, u32, *mut HANDLE) -> i32;
     static NEXT: std::sync::OnceLock<Option<NextThread>> = std::sync::OnceLock::new();
     // SAFETY: ntdll is loaded in every process; NtGetNextThread has this signature since Vista.
     let next = *NEXT.get_or_init(|| unsafe {
         let ntdll = GetModuleHandleW("ntdll.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
-        if ntdll.is_null() { return None; }
-        GetProcAddress(ntdll, c"NtGetNextThread".as_ptr().cast()).map(|p| std::mem::transmute::<_, NextThread>(p))
+        if ntdll.is_null() {
+            return None;
+        }
+        GetProcAddress(ntdll, c"NtGetNextThread".as_ptr().cast())
+            .map(|p| std::mem::transmute::<_, NextThread>(p))
     });
     let Some(next) = next else { return };
     let mut prev: HANDLE = std::ptr::null_mut();
@@ -174,10 +233,23 @@ fn for_each_own_thread(mut f: impl FnMut(windows_sys::Win32::Foundation::HANDLE)
         let mut thread: HANDLE = std::ptr::null_mut();
         // SAFETY: this process's pseudo-handle and the last thread handle it returned (or none);
         // each handle it returns is closed once the next is taken.
-        let status = unsafe { next(GetCurrentProcess(), prev, THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_INFORMATION, 0, 0, &mut thread) };
-        // SAFETY: `prev` is a non-null thread handle returned by the prior `NtGetNextThread` call and is closed once here.
-        if !prev.is_null() { unsafe { CloseHandle(prev) }; }
-        if status < 0 || thread.is_null() { return; }
+        let status = unsafe {
+            next(
+                GetCurrentProcess(),
+                prev,
+                THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_INFORMATION,
+                0,
+                0,
+                &mut thread,
+            )
+        };
+        if !prev.is_null() {
+            // SAFETY: the previous NtGetNextThread handle is closed exactly once here.
+            unsafe { CloseHandle(prev) };
+        }
+        if status < 0 || thread.is_null() {
+            return;
+        }
         f(thread);
         prev = thread;
     }
@@ -191,7 +263,9 @@ fn thread_name(thread: windows_sys::Win32::Foundation::HANDLE) -> Option<String>
     let mut desc = std::ptr::null_mut();
     // SAFETY: a live thread handle; the description is read to its NUL and freed with LocalFree.
     unsafe {
-        if GetThreadDescription(thread, &mut desc) < 0 || desc.is_null() { return None; }
+        if GetThreadDescription(thread, &mut desc) < 0 || desc.is_null() {
+            return None;
+        }
         let len = (0..).take_while(|&i| *desc.add(i) != 0).count();
         let name = String::from_utf16_lossy(std::slice::from_raw_parts(desc, len));
         LocalFree(desc.cast());
@@ -205,7 +279,14 @@ pub(crate) fn drop_paint(window: &winit::window::Window) {
     use windows_sys::Win32::Graphics::Gdi::{RDW_NOINTERNALPAINT, RedrawWindow};
     let Some(hwnd) = hwnd(window) else { return };
     // SAFETY: a live window this thread owns; no region or rectangle.
-    unsafe { RedrawWindow(hwnd, std::ptr::null(), std::ptr::null_mut(), RDW_NOINTERNALPAINT) };
+    unsafe {
+        RedrawWindow(
+            hwnd,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_NOINTERNALPAINT,
+        )
+    };
 }
 
 #[allow(unsafe_code)]
@@ -229,30 +310,51 @@ struct Input {
     fading: Cell<bool>,
 }
 impl Input {
-    fn track(&self) -> bool { self.input.get() == OverlayInput::Regions || self.follow.get() }
+    fn track(&self) -> bool {
+        self.input.get() == OverlayInput::Regions || self.follow.get()
+    }
     #[allow(unsafe_code)]
     fn local(&self, mut point: POINT) -> (f32, f32) {
         // SAFETY: `self.hwnd` is a live window owned by this thread and `point` is a valid local `POINT`.
-        unsafe { windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point); }
-        (point.x as f32 / self.scale.get(), point.y as f32 / self.scale.get())
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut point);
+        }
+        (
+            point.x as f32 / self.scale.get(),
+            point.y as f32 / self.scale.get(),
+        )
     }
     fn hit(&self, point: (f32, f32)) -> bool {
-        !self.fading.get() && (self.captured.get() || match self.input.get() {
-            OverlayInput::All => true,
-            OverlayInput::Regions => self.regions.borrow().iter().any(|r| crate::overlay::options::contains(*r, point.0, point.1)),
-            _ => false,
-        })
+        !self.fading.get()
+            && (self.captured.get()
+                || match self.input.get() {
+                    OverlayInput::All => true,
+                    OverlayInput::Regions => self
+                        .regions
+                        .borrow()
+                        .iter()
+                        .any(|r| crate::overlay::options::contains(*r, point.0, point.1)),
+                    _ => false,
+                })
     }
     #[allow(unsafe_code)]
     fn observe(&self, point: POINT) {
-        if !self.visible.get() { return; }
+        if !self.visible.get() {
+            return;
+        }
         let local = self.local(point);
         {
             // SAFETY: `self.hwnd` is a live window owned by this thread; `GWL_EXSTYLE` toggles `WS_EX_TRANSPARENT`.
             unsafe {
                 let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) as u32;
-                let next = if self.hit(local) { style & !WS_EX_TRANSPARENT } else { style | WS_EX_TRANSPARENT };
-                if next != style { SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next as isize); }
+                let next = if self.hit(local) {
+                    style & !WS_EX_TRANSPARENT
+                } else {
+                    style | WS_EX_TRANSPARENT
+                };
+                if next != style {
+                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next as isize);
+                }
             }
         }
     }
@@ -263,7 +365,14 @@ thread_local! {
 }
 
 #[allow(unsafe_code)]
-unsafe extern "system" fn subclass(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, data: usize) -> LRESULT {
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    data: usize,
+) -> LRESULT {
     let ptr = data as *const Input;
     if message == WM_NCDESTROY {
         // SAFETY: removes this subclass; if it was still installed, reclaims the ref `new` gave it.
@@ -283,13 +392,23 @@ unsafe extern "system" fn subclass(hwnd: HWND, message: u32, wparam: WPARAM, lpa
     };
     match message {
         WM_NCHITTEST => {
-            let p = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
-            return if input.hit(input.local(p)) { HTCLIENT as LRESULT } else { HTTRANSPARENT as LRESULT };
+            let p = POINT {
+                x: lparam as i16 as i32,
+                y: (lparam >> 16) as i16 as i32,
+            };
+            return if input.hit(input.local(p)) {
+                HTCLIENT as LRESULT
+            } else {
+                HTTRANSPARENT as LRESULT
+            };
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP => {
             let down = message != WM_LBUTTONUP;
             input.captured.set(down);
-            let point = (lparam as i16 as f32 / input.scale.get(), (lparam >> 16) as i16 as f32 / input.scale.get());
+            let point = (
+                lparam as i16 as f32 / input.scale.get(),
+                (lparam >> 16) as i16 as f32 / input.scale.get(),
+            );
             input.clicks.borrow_mut().push_back((down, point));
         }
         WM_CAPTURECHANGED => input.captured.set(false),
@@ -310,37 +429,81 @@ pub(crate) struct OverlayWindow {
 }
 impl OverlayWindow {
     #[allow(unsafe_code)]
-    pub fn new(window: &winit::window::Window, interactive: bool, options: &OverlayOptions, wake: Option<crate::Waker>) -> Result<Self, String> {
+    pub fn new(
+        window: &winit::window::Window,
+        interactive: bool,
+        options: &OverlayOptions,
+        wake: Option<crate::Waker>,
+    ) -> Result<Self, String> {
         let hwnd = hwnd(window).ok_or("the overlay window has no Win32 handle")?;
         let mode = options.input.resolved(interactive);
         overlay_styles(hwnd, mode, options.keys)?;
         let exclusion = if options.exclude_from_capture {
             // SAFETY: `hwnd` is a live window owned by this thread; `WDA_EXCLUDEFROMCAPTURE` is a valid display affinity flag.
-            if unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } != 0 { OverlaySupport::Requested } else { OverlaySupport::Failed }
-        } else { OverlaySupport::Unknown };
-        let input = Rc::new(Input { hwnd, regions: RefCell::default(), scale: Cell::new(window.scale_factor() as f32), clicks: RefCell::default(), captured: Cell::new(false), visible: Cell::new(false), input: Cell::new(mode), follow: Cell::new(options.follow_pointer), level: options.level, fading: Cell::new(false) });
+            if unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } != 0 {
+                OverlaySupport::Requested
+            } else {
+                OverlaySupport::Failed
+            }
+        } else {
+            OverlaySupport::Unknown
+        };
+        let input = Rc::new(Input {
+            hwnd,
+            regions: RefCell::default(),
+            scale: Cell::new(window.scale_factor() as f32),
+            clicks: RefCell::default(),
+            captured: Cell::new(false),
+            visible: Cell::new(false),
+            input: Cell::new(mode),
+            follow: Cell::new(options.follow_pointer),
+            level: options.level,
+            fading: Cell::new(false),
+        });
         let data = Rc::into_raw(input.clone());
         // SAFETY: `data` is reclaimed exactly once, either by `Drop` or by `WM_NCDESTROY`,
         // whichever succeeds in removing the subclass.
         if unsafe { SetWindowSubclass(hwnd, Some(subclass), 0x52554e45, data as usize) } == 0 {
             // SAFETY: `SetWindowSubclass` failed, so no subclass took ownership of `data`; reclaim the `Rc` created by `into_raw` above.
-            unsafe { drop(Rc::from_raw(data)); }
+            unsafe {
+                drop(Rc::from_raw(data));
+            }
             return Err(format!("SetWindowSubclass failed: {}", last_error()));
         }
-        Ok(Self { input, observing: false, exclusion, watch: None, wake, keys: options.keys })
+        Ok(Self {
+            input,
+            observing: false,
+            exclusion,
+            watch: None,
+            wake,
+            keys: options.keys,
+        })
     }
-    pub fn capture_exclusion(&self) -> OverlaySupport { self.exclusion }
+    pub fn capture_exclusion(&self) -> OverlaySupport {
+        self.exclusion
+    }
     #[allow(unsafe_code)]
     pub fn set_capture_exclusion(&mut self, exclude: bool) -> OverlaySupport {
-        let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let affinity = if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
         // SAFETY: `self.input.hwnd` is a live window owned by this thread and `affinity` is a valid `WDA_*` constant.
         let applied = unsafe { SetWindowDisplayAffinity(self.input.hwnd, affinity) } != 0;
-        self.exclusion = match (exclude, applied) { (true, true) => OverlaySupport::Requested, (true, false) => OverlaySupport::Failed, (false, _) => OverlaySupport::Unknown };
+        self.exclusion = match (exclude, applied) {
+            (true, true) => OverlaySupport::Requested,
+            (true, false) => OverlaySupport::Failed,
+            (false, _) => OverlaySupport::Unknown,
+        };
         self.exclusion
     }
     pub fn global_pointer(&self) -> OverlaySupport {
-        if self.input.track() && self.watch.as_ref().is_none_or(|w| !w.supported()) { OverlaySupport::Failed }
-        else { OverlaySupport::Supported }
+        if self.input.track() && self.watch.as_ref().is_none_or(|w| !w.supported()) {
+            OverlaySupport::Failed
+        } else {
+            OverlaySupport::Supported
+        }
     }
     pub fn take_pointer(&self) -> Option<(f32, f32)> {
         let (x, y) = self.watch.as_ref()?.take()?;
@@ -350,26 +513,50 @@ impl OverlayWindow {
     pub fn set_input(&mut self, input: OverlayInput) {
         self.input.input.set(input);
         self.refresh_watch();
-        if let Some((x, y)) = pointer_position() { self.input.observe(POINT { x, y }); }
+        if let Some((x, y)) = pointer_position() {
+            self.input.observe(POINT { x, y });
+        }
     }
-    pub fn set_follow_pointer(&mut self, follow: bool) { self.input.follow.set(follow); self.refresh_watch(); }
+    pub fn set_follow_pointer(&mut self, follow: bool) {
+        self.input.follow.set(follow);
+        self.refresh_watch();
+    }
 
     fn refresh_watch(&mut self) {
         if self.input.visible.get() && self.input.track() {
-            if self.watch.is_none() { self.watch = Some(crate::platform::win32::pointer::MouseWatch::new(self.wake.clone())); }
-            if let Some(watch) = &self.watch { watch.geometry(self.input.hwnd, self.input.follow.get()); }
-        } else { self.watch.take(); }
+            if self.watch.is_none() {
+                self.watch = Some(crate::platform::win32::pointer::MouseWatch::new(
+                    self.wake.clone(),
+                ));
+            }
+            if let Some(watch) = &self.watch {
+                watch.geometry(self.input.hwnd, self.input.follow.get());
+            }
+        } else {
+            self.watch.take();
+        }
     }
     pub fn take_click(&self, down: bool) -> Option<(f32, f32)> {
-        self.input.clicks.borrow_mut().pop_front().filter(|(pressed, _)| *pressed == down).map(|(_, point)| point)
+        self.input
+            .clicks
+            .borrow_mut()
+            .pop_front()
+            .filter(|(pressed, _)| *pressed == down)
+            .map(|(_, point)| point)
     }
     pub fn set_regions(&self, regions: &[[f32; 4]], scale: f32) {
         self.input.scale.set(scale);
-        if self.input.regions.borrow().as_slice() != regions { *self.input.regions.borrow_mut() = regions.to_vec(); }
-        if let Some(watch) = &self.watch { watch.geometry(self.input.hwnd, self.input.follow.get()); }
+        if self.input.regions.borrow().as_slice() != regions {
+            *self.input.regions.borrow_mut() = regions.to_vec();
+        }
+        if let Some(watch) = &self.watch {
+            watch.geometry(self.input.hwnd, self.input.follow.get());
+        }
         if let Some((x, y)) = pointer_position() {
             self.input.observe(POINT { x, y });
-            if let Some(watch) = &self.watch { watch.observe((x, y)); }
+            if let Some(watch) = &self.watch {
+                watch.observe((x, y));
+            }
         }
     }
     /// Puts the window on screen without activating it, above other topmost windows. Rune shows
@@ -384,23 +571,46 @@ impl OverlayWindow {
         // SAFETY: Win32 calls on a live window owned by this thread.
         let visible = unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
             IsWindowVisible(hwnd) != 0
         };
-        if !visible { return Err("ShowWindow left the overlay window hidden".into()); }
+        if !visible {
+            return Err("ShowWindow left the overlay window hidden".into());
+        }
         let mut cloaked = 0u32;
         // SAFETY: DWMWA_CLOAKED writes one u32 into `cloaked`.
         let read = unsafe {
-            windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute(hwnd, windows_sys::Win32::Graphics::Dwm::DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4)
+            windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+                hwnd,
+                windows_sys::Win32::Graphics::Dwm::DWMWA_CLOAKED as u32,
+                (&raw mut cloaked).cast(),
+                4,
+            )
         };
-        if read >= 0 && cloaked != 0 { return Err(format!("Windows cloaked the overlay window (DWMWA_CLOAKED {cloaked:#x})")); }
+        if read >= 0 && cloaked != 0 {
+            return Err(format!(
+                "Windows cloaked the overlay window (DWMWA_CLOAKED {cloaked:#x})"
+            ));
+        }
         self.input.visible.set(true);
         raise_levels();
-        if self.observing { return Ok(()); }
+        if self.observing {
+            return Ok(());
+        }
         INPUTS.with(|inputs| inputs.borrow_mut().push(self.input.clone()));
         self.refresh_watch();
         self.observing = true;
-        if let Some((x, y)) = pointer_position() { self.input.observe(POINT { x, y }); }
+        if let Some((x, y)) = pointer_position() {
+            self.input.observe(POINT { x, y });
+        }
         Ok(())
     }
     /// Gives the shown window the foreground and the keys, for `request_keys`, when Windows lets
@@ -408,26 +618,36 @@ impl OverlayWindow {
     /// otherwise the window stays as it is and takes the keys when clicked. False when its policy
     /// takes no keys or this process may not take the foreground.
     pub fn request_keys(&self) -> bool {
-        self.input.visible.get() && crate::overlay::keys::can_take_keys(self.keys) && cloak::take_foreground(self.input.hwnd)
+        self.input.visible.get()
+            && crate::overlay::keys::can_take_keys(self.keys)
+            && cloak::take_foreground(self.input.hwnd)
     }
     /// Keeps the shown window up at `alpha` (255 opaque) while it fades out, taking no clicks.
     #[allow(unsafe_code)]
     pub fn fade(&self, alpha: u8) {
-        if !self.input.fading.replace(true) && let Some((x, y)) = pointer_position() {
+        if !self.input.fading.replace(true)
+            && let Some((x, y)) = pointer_position()
+        {
             self.input.observe(POINT { x, y });
         }
         // SAFETY: a Win32 call on a live layered window owned by this thread.
-        unsafe { SetLayeredWindowAttributes(self.input.hwnd, 0, alpha, LWA_ALPHA); }
+        unsafe {
+            SetLayeredWindowAttributes(self.input.hwnd, 0, alpha, LWA_ALPHA);
+        }
     }
     #[allow(unsafe_code)]
     pub fn hide(&mut self) {
         // SAFETY: a Win32 call on a live window owned by this thread.
-        unsafe { ShowWindow(self.input.hwnd, SW_HIDE); }
+        unsafe {
+            ShowWindow(self.input.hwnd, SW_HIDE);
+        }
         self.input.visible.set(false);
         self.input.captured.set(false);
         self.watch.take();
         self.input.clicks.borrow_mut().clear();
-        if !self.observing { return; }
+        if !self.observing {
+            return;
+        }
         INPUTS.with(|inputs| inputs.borrow_mut().retain(|i| !Rc::ptr_eq(i, &self.input)));
         self.observing = false;
     }
@@ -454,15 +674,28 @@ impl Drop for OverlayWindow {
 /// Opaque attributes leave the content's own alpha as the only transparency.
 #[allow(unsafe_code)]
 fn overlay_styles(hwnd: HWND, mode: OverlayInput, keys: crate::KeyPolicy) -> Result<(), String> {
-    let through = if mode == OverlayInput::All { 0 } else { WS_EX_TRANSPARENT };
-    let no_activate = if crate::overlay::keys::can_take_keys(keys) { 0 } else { WS_EX_NOACTIVATE };
+    let through = if mode == OverlayInput::All {
+        0
+    } else {
+        WS_EX_TRANSPARENT
+    };
+    let no_activate = if crate::overlay::keys::can_take_keys(keys) {
+        0
+    } else {
+        WS_EX_NOACTIVATE
+    };
     // SAFETY: style changes on a live window owned by this thread.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
         let next = style | WS_EX_LAYERED | no_activate | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | through;
-        if next != style { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize); }
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize);
+        }
         if SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0 {
-            return Err(format!("SetLayeredWindowAttributes failed: {}", last_error()));
+            return Err(format!(
+                "SetLayeredWindowAttributes failed: {}",
+                last_error()
+            ));
         }
     }
     Ok(())
@@ -484,27 +717,28 @@ pub(crate) fn is_overlay(hwnd: HWND) -> bool {
 #[allow(unsafe_code)]
 fn raise_levels() {
     let inputs = INPUTS.with(|inputs| inputs.borrow().clone());
-    for level in [OverlayLevel::Status, OverlayLevel::AboveStatus, OverlayLevel::AboveOverlays] {
+    for level in [
+        OverlayLevel::Status,
+        OverlayLevel::AboveStatus,
+        OverlayLevel::AboveOverlays,
+    ] {
         for input in &inputs {
             if input.visible.get() && input.level == level {
                 // SAFETY: a Win32 call on a live window owned by this thread.
-                unsafe { SetWindowPos(input.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+                unsafe {
+                    SetWindowPos(
+                        input.hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
         }
     }
-}
-
-/// `monitor`'s work area (without its taskbar and app bars) as top and bottom, in physical
-/// desktop pixels.
-#[allow(unsafe_code)]
-pub(crate) fn work_area(monitor: &winit::monitor::MonitorHandle) -> Option<(i32, i32)> {
-    use winit::platform::windows::MonitorHandleExtWindows;
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
-    // SAFETY: MONITORINFO is plain data; all zeros is valid before cbSize is set.
-    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    // SAFETY: GetMonitorInfoW fills `info`, whose cbSize says which struct it is.
-    (unsafe { GetMonitorInfoW(monitor.hmonitor() as _, &mut info) } != 0).then_some((info.rcWork.top, info.rcWork.bottom))
 }
 
 /// Destroys this thread's windows at once, for a fast exit: each gets the default window procedure
@@ -523,25 +757,39 @@ pub(crate) fn destroy_own_windows() {
     let mut windows: Vec<HWND> = Vec::new();
     // SAFETY: this thread's own top-level windows; each is destroyed by the thread that made it.
     unsafe {
-        EnumThreadWindows(GetCurrentThreadId(), Some(add), (&raw mut windows) as LPARAM);
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(add),
+            (&raw mut windows) as LPARAM,
+        );
     }
-    for hwnd in windows { destroy(hwnd); }
+    for hwnd in windows {
+        destroy(hwnd);
+    }
 }
 
 /// Destroys `window` at once, for the last window of an app that ends fast (`Host::close`):
 /// what's left of the quit runs without it.
 pub(crate) fn destroy_window_now(window: &winit::window::Window) {
-    if let Some(hwnd) = hwnd(window) { destroy(hwnd); }
+    if let Some(hwnd) = hwnd(window) {
+        destroy(hwnd);
+    }
 }
 
 /// Destroys `hwnd` with the default window procedure in place, so neither winit's nor a subclass
 /// runs while the process is ending.
 #[allow(unsafe_code)]
 fn destroy(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SetWindowLongPtrW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SetWindowLongPtrW,
+    };
     // SAFETY: a window of this thread's; nothing of this process's uses it after.
     unsafe {
-        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, DefWindowProcW as *const () as usize as isize);
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            DefWindowProcW as *const () as usize as isize,
+        );
         DestroyWindow(hwnd);
     }
 }
