@@ -154,3 +154,22 @@ fn closing_or_hiding_cancels_open_and_queued_file_dialogs() {
         "queued answers, the open dialog, and a dialog asked for in its callback all settle before the host drops"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn a_file_dialog_waits_while_its_window_has_another_native_dialog() {
+    use crate::platform::win32::native_dialog::claim;
+    let owner = std::ptr::without_provenance_mut(0x51);
+    let mut rt = Runtime::new(Import::default(), import, (200.0, 100.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    press(&mut rt);
+    let mut presenter = Presenter::new(Arc::new(|| {}));
+    let print = claim(owner).expect("nothing open yet");
+    assert!(!presenter.open_claimed(rt.core_mut(), owner, |_, _| panic!("opened over the other dialog")));
+    assert!(rt.file_dialog().is_some(), "still waiting, not refused");
+    drop(print);
+    assert!(!presenter.open_claimed(rt.core_mut(), owner, |_, _| Box::pin(std::future::pending())), "no answer yet");
+    assert!(claim(owner).is_none(), "the file dialog has the window");
+    drop(presenter);
+    assert!(claim(owner).is_some(), "and gives it back");
+}

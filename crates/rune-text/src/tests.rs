@@ -576,3 +576,30 @@ fn windows_system_font_weight_matches_for_ascii_and_unicode() {
     assert_eq!(inter_ascii, first_face(&mut ts, "Sample…", &[], inter, 0));
     assert_eq!(inter_ascii.2, 500);
 }
+
+/// Every family the app registered stands in for a slot that lacks a character, before and
+/// after the slots are switched, so neither a letter only the sans font has nor a slot naming a
+/// font that isn't installed draws tofu or nothing.
+#[test]
+fn registered_families_stand_in_for_a_slot() {
+    let glyphs = |ts: &mut TextSystem, text: &str, style| -> Vec<(u32, u64)> {
+        let layout = ts.layout_rich(text, &[], style, 1.0, None);
+        let runs = layout.lines().flat_map(|line| line.items()).filter_map(|item| match item {
+            PositionedLayoutItem::GlyphRun(run) => Some(run.glyphs().map(|g| (g.id, run.run().font().data.id())).collect::<Vec<_>>()),
+            _ => None,
+        });
+        runs.flatten().collect()
+    };
+    let inter: &[u8] = include_bytes!("../../rune/assets/Inter-Regular.ttf");
+    let plex: &[u8] = include_bytes!("../../../themes/opencode/assets/fonts/IBMPlexMono-Regular.ttf");
+    let has = |font: &'static [u8], c: char| FontRef::from_index(font, 0).unwrap().charmap().map(c) != 0;
+    let only_inter = ('\u{100}'..'\u{590}').find(|&c| c.is_alphabetic() && has(inter, c) && !has(plex, c)).expect("fixture: a letter only Inter has");
+    let mut ts = TextSystem::new(&[inter, plex], ("Inter", "IBM Plex Mono"));
+    let text = only_inter.to_string();
+    let style = TextStyle::new(13.0, 400.0);
+    let sans = glyphs(&mut ts, &text, style);
+    assert_ne!(sans[0].0, 0);
+    assert_eq!(glyphs(&mut ts, &text, style.mono()), sans, "Inter draws {only_inter:?} in mono text");
+    ts.set_families("IBM Plex Mono", "IBM Plex Mono");
+    assert_eq!(glyphs(&mut ts, &text, style), sans, "and once no slot names Inter");
+}

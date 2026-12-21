@@ -271,11 +271,13 @@ impl Tx {
     }
 }
 
+type DialogFuture = Pin<Box<dyn Future<Output = FileDialogResult>>>;
+
 /// One window's native file dialog: shows what its runtime asks for, and queues the answer
 /// after `wake` brings the host back to poll it. The dialog's future owns copies of the
 /// options and the window's handle, never the app's state or the runtime.
 pub(crate) struct Presenter {
-    showing: Option<(u64, Pin<Box<dyn Future<Output = FileDialogResult>>>)>,
+    showing: Option<(u64, DialogFuture)>,
     #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
     sheet_parent: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
     wake: std::task::Waker,
@@ -313,15 +315,37 @@ impl Presenter {
 
     /// Shows the runtime's dialog over `window`, starting it before this returns, so nothing
     /// blocks the event loop. A dialog asked for while the window is hidden waits for it to
-    /// show. True when an answer was queued.
+    /// show, and on Windows for a Print dialog over it to close. True when an answer was queued.
     pub(crate) fn open_core(&mut self, rt: &mut crate::runtime::RuntimeCore, window: Option<&winit::window::Window>) -> bool {
         let Some(window) = window.filter(|_| self.showing.is_none()) else { return false };
-        let Some((id, kind, options)) = rt.take_file_dialog() else { return false };
-        #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
+        #[cfg(windows)]
         {
-            self.sheet_parent = crate::platform::macos::ns_window(window);
+            let Some(owner) = crate::platform::win32::hwnd(window) else { return false };
+            self.open_claimed(rt, owner, |kind, options| show_over(kind, options, window))
         }
-        self.showing = Some((id, show_over(kind, options, window)));
+        #[cfg(not(windows))]
+        {
+            let Some((id, kind, options)) = rt.take_file_dialog() else { return false };
+            #[cfg(all(feature = "native-file-dialog", target_os = "macos"))]
+            {
+                self.sheet_parent = crate::platform::macos::ns_window(window);
+            }
+            self.showing = Some((id, show_over(kind, options, window)));
+            self.answer_core(rt)
+        }
+    }
+
+    /// Shows the runtime's dialog as `owner`'s one native dialog, or leaves it waiting while
+    /// `owner` has another.
+    #[cfg(windows)]
+    fn open_claimed(&mut self, rt: &mut crate::runtime::RuntimeCore, owner: windows_sys::Win32::Foundation::HWND, show: impl FnOnce(FileDialogKind, FileDialogOptions) -> DialogFuture) -> bool {
+        let Some(claim) = crate::platform::win32::native_dialog::claim(owner) else { return false };
+        let Some((id, kind, options)) = rt.take_file_dialog() else { return false };
+        let dialog = show(kind, options);
+        self.showing = Some((id, Box::pin(async move {
+            let _claim = claim;
+            dialog.await
+        })));
         self.answer_core(rt)
     }
 
@@ -347,7 +371,7 @@ impl Drop for Presenter {
     fn drop(&mut self) { self.stop(); }
 }
 
-fn show_over(kind: FileDialogKind, options: FileDialogOptions, window: &winit::window::Window) -> Pin<Box<dyn Future<Output = FileDialogResult>>> {
+fn show_over(kind: FileDialogKind, options: FileDialogOptions, window: &winit::window::Window) -> DialogFuture {
     #[cfg(all(feature = "native-file-dialog", any(target_os = "macos", target_os = "windows")))]
     return Box::pin(rfd_show(rfd_dialog(options).set_parent(window), kind));
     // The portal's parent is the focused window (`window_focus`).

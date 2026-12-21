@@ -68,7 +68,7 @@ mod win32 {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
     use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::Graphics::Gdi::DeleteDC;
+    use windows_sys::Win32::Graphics::Gdi::{DeleteDC, InvalidateRect};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, PD_COLLATE, PD_HIDEPRINTTOFILE, PD_NOPAGENUMS, PD_NOSELECTION,
@@ -128,7 +128,11 @@ mod win32 {
         if msg == 0 {
             return Err("cannot register the print message".into());
         }
+        let claim = crate::platform::win32::native_dialog::claim(owner)
+            .ok_or("a modal request is already active")?;
         let id = reserve(move |open| {
+            // Held until the application has rendered, so no file dialog opens meanwhile.
+            let _claim = claim;
             if !open {
                 return answer(Ok(None));
             }
@@ -173,6 +177,11 @@ mod win32 {
                 eprintln!("rune: print callback panicked");
             }
             if open {
+                // The frame it asks for opens a file dialog that waited for this one.
+                // SAFETY: asks this thread's window for a paint; one destroyed meanwhile fails.
+                unsafe {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
                 return 0;
             }
         }
@@ -229,6 +238,13 @@ mod win32 {
         }
     }
 
+    /// Runs a dialog's modal loop, asking for the event loop's idle turns as menus do, so
+    /// timers, polls and other windows keep going while the dialog is open.
+    fn modal<R>(owner: HWND, run: impl FnOnce() -> R) -> R {
+        let _turns = crate::popup_menu::turns(owner);
+        run()
+    }
+
     fn show(owner: HWND) -> Result<Option<Dialog>, String> {
         // SAFETY: initialize OLE on this window thread before calling the driver.
         unsafe { OleInitialize(None) }.map_err(|e| e.to_string())?;
@@ -238,8 +254,9 @@ mod win32 {
             _apartment: Apartment,
         };
         // SAFETY: the owner received our message and dialog owns all outputs through rendering.
-        if unsafe { PrintDlgW(&mut dialog.native) } == 0 {
-            // SAFETY: read on the same thread immediately after PrintDlgW.
+        let accepted = modal(owner, || unsafe { PrintDlgW(&mut dialog.native) }) != 0;
+        if !accepted {
+            // SAFETY: read on the same thread, with no other common dialog since PrintDlgW.
             return match unsafe { CommDlgExtendedError() } {
                 0 => Ok(None),
                 code => Err(format!("PrintDlgW failed ({code:#x})")),

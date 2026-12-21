@@ -143,3 +143,36 @@ fn windows_text_and_ime_survive_select_copy_cut_undo_redo_and_paste() {
     rt.frame(0.0);
     assert_eq!(rt.state.edit.text, expected);
 }
+
+#[cfg(windows)]
+#[test]
+fn packets_type_their_text_and_line_breaks_whatever_is_held() {
+    use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
+    let packet = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+    let mut rt = Runtime::new(Field::default(), field, (200.0, 40.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("reply").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    for text in ["one", " ", "🐟", "\n", "two", "\r", "\t", "three"] {
+        let ev = packet_text(packet, Some(text)).unwrap();
+        // The dictation hotkey's modifiers never make a chord of it, or open the window menu.
+        assert_eq!(ev.mods, Mods::default());
+        rt.key(ev);
+        rt.frame(0.0);
+    }
+    assert_eq!(rt.state.edit.text, "one 🐟\ntwo\n\tthree");
+    for (key, text) in [
+        (packet, None),
+        (packet, Some("")),
+        (packet, Some("\u{8}")),
+        (PhysicalKey::Code(KeyCode::KeyA), Some("a")),
+        (
+            PhysicalKey::Unidentified(NativeKeyCode::Windows(0xe0)),
+            Some("a"),
+        ),
+    ] {
+        assert!(packet_text(key, text).is_none(), "{key:?} {text:?}");
+    }
+}

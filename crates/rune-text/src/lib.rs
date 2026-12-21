@@ -395,7 +395,7 @@ impl TextSystem {
         #[cfg(target_arch = "wasm32")]
         platform_face::register(&mut collection);
         // No system font loads here: each comes the first time a text needs it (`load_fallbacks`).
-        let cjk = register_cjk_fallbacks(&mut collection, &registered, families);
+        let cjk = register_cjk_fallbacks(&mut collection, &registered);
         #[cfg(target_arch = "wasm32")]
         let families = if fonts.is_empty() { ("Inter", "IBM Plex Mono") } else { families };
         let (sans, mono) = families::slots(families.0, families.1);
