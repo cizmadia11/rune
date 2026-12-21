@@ -35,7 +35,11 @@ impl FileDrop {
         match self.steps.last_mut() {
             Some(FileStep::Enter(files, None)) if !drop => files.push(path),
             Some(FileStep::Drop(files, None)) if drop => files.push(path),
-            _ => self.steps.push(if drop { FileStep::Drop(vec![path], None) } else { FileStep::Enter(vec![path], None) }),
+            _ => self.steps.push(if drop {
+                FileStep::Drop(vec![path], None)
+            } else {
+                FileStep::Enter(vec![path], None)
+            }),
         }
     }
 }
@@ -55,10 +59,13 @@ mod tests {
         drop.file("a.txt".into(), true);
         drop.file("b.txt".into(), true);
         drop.steps.push(FileStep::Leave);
-        assert_eq!(drop.steps, [
-            FileStep::Enter(vec!["a.txt".into(), "b.txt".into()], None),
-            FileStep::Drop(vec!["a.txt".into(), "b.txt".into()], None),
-            FileStep::Leave,
-        ]);
+        assert_eq!(
+            drop.steps,
+            [
+                FileStep::Enter(vec!["a.txt".into(), "b.txt".into()], None),
+                FileStep::Drop(vec!["a.txt".into(), "b.txt".into()], None),
+                FileStep::Leave,
+            ]
+        );
     }
 }

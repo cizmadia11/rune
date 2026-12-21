@@ -2,6 +2,17 @@ use super::read_batch;
 use std::os::windows::ffi::OsStrExt;
 
 #[test]
+fn only_a_non_null_global_medium_is_a_drop() {
+    use super::{Medium, STGMEDIUM, TYMED_HGLOBAL};
+    assert!(Medium(STGMEDIUM::default()).hdrop().is_none());
+    let null = STGMEDIUM {
+        tymed: TYMED_HGLOBAL.0 as u32,
+        ..Default::default()
+    };
+    assert!(Medium(null).hdrop().is_none());
+}
+
+#[test]
 fn native_names_survive_in_shell_order() {
     let long = format!(r"\\?\C:\{}文 🐟.txt ", "two words\\".repeat(40));
     let mut odd: Vec<_> = r"C:\a".encode_utf16().collect();

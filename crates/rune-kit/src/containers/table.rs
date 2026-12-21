@@ -392,7 +392,10 @@ impl TableState {
                 return KeyOutcome::Handled;
             }
             NavAction::Escape => return KeyOutcome::Ignored,
-            NavAction::Move { step, extend } => (step.target(at, len, false).unwrap(), extend),
+            NavAction::Move { step, extend } => {
+                let Some(target) = step.target(at, len, false) else { return KeyOutcome::Ignored };
+                (target, extend)
+            }
         };
         let before = self.cursor.clone();
         if extend && self.multi {
@@ -403,11 +406,7 @@ impl TableState {
             self.select(id_at(target).into_owned());
         }
         tx.scroll_into_view_in(self.key.clone(), id_at(target).into_owned());
-        if self.cursor != before {
-            KeyOutcome::Moved
-        } else {
-            KeyOutcome::Handled
-        }
+        if self.cursor != before { KeyOutcome::Moved } else { KeyOutcome::Handled }
     }
 
     fn report_column_width(&mut self, id: &str, width: f32, tx: &mut Tx) {
@@ -437,11 +436,14 @@ impl TableState {
         match d.phase {
             Phase::Down => {
                 let (restore, laid_out) = (self.column_width(id), self.laid_out.get(id).copied());
-                self.resize.press(ColumnDrag { restore, from: restore.or(laid_out).unwrap_or(c.min) }, Some(d.window_point()));
+                self.resize
+                    .press(ColumnDrag { restore, from: restore.or(laid_out).unwrap_or(c.min) }, Some(d.window_point()));
             }
-            Phase::Move => if let Some(drag) = self.resize.moved(d.window_point()).copied() {
-                self.set_column_width(id.clone(), c.clamp(drag.from + d.dx));
-            },
+            Phase::Move => {
+                if let Some(drag) = self.resize.moved(d.window_point()).copied() {
+                    self.set_column_width(id.clone(), c.clamp(drag.from + d.dx));
+                }
+            }
             Phase::Up => match self.resize.release() {
                 Some(ColumnDrag { restore: Some(w), .. }) if d.cancelled() => self.set_column_width(id.clone(), w),
                 Some(_) if d.cancelled() => self.reset_column_width(id),
@@ -462,7 +464,10 @@ enum KeyOutcome {
 /// A drag on a column's edge: the width a cancel puts back (`None`: none of its own), and the
 /// width it started from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ColumnDrag { restore: Option<f32>, from: f32 }
+struct ColumnDrag {
+    restore: Option<f32>,
+    from: f32,
+}
 
 /// A table's metrics and colours. [`TableStyle::from_kit`] takes them from the theme;
 /// `MarkdownStyle::table_like` draws Markdown tables with the same font, padding and rules.

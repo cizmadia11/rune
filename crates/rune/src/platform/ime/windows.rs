@@ -19,11 +19,14 @@ use std::ops::Range;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::Ime::{
-    ATTR_TARGET_CONVERTED, ATTR_TARGET_NOTCONVERTED, GCS_COMPATTR, GCS_COMPCLAUSE, GCS_COMPSTR, IMR_CONFIRMRECONVERTSTRING,
-    IMR_DOCUMENTFEED, IMR_RECONVERTSTRING, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, RECONVERTSTRING,
+    ATTR_TARGET_CONVERTED, ATTR_TARGET_NOTCONVERTED, GCS_COMPATTR, GCS_COMPCLAUSE, GCS_COMPSTR,
+    IMR_CONFIRMRECONVERTSTRING, IMR_DOCUMENTFEED, IMR_RECONVERTSTRING, ImmGetCompositionStringW,
+    ImmGetContext, ImmReleaseContext, RECONVERTSTRING,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows_sys::Win32::UI::WindowsAndMessaging::{WM_IME_COMPOSITION, WM_IME_REQUEST, WM_NCDESTROY};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    WM_IME_COMPOSITION, WM_IME_REQUEST, WM_NCDESTROY,
+};
 
 use crate::edit::{Clause, ImeText};
 
@@ -55,7 +58,9 @@ pub(crate) fn sync(window: &winit::window::Window, text: Option<ImeText>) {
     WINDOWS.with_borrow_mut(|all| {
         if !all.contains_key(&k) {
             // SAFETY: this thread's live window; the subclass removes its entry when the window goes.
-            if unsafe { SetWindowSubclass(hwnd, Some(procedure), SUBCLASS, 0) } == 0 { return; }
+            if unsafe { SetWindowSubclass(hwnd, Some(procedure), SUBCLASS, 0) } == 0 {
+                return;
+            }
         }
         all.entry(k).or_default().text = text;
     });
@@ -63,7 +68,9 @@ pub(crate) fn sync(window: &winit::window::Window, text: Option<ImeText>) {
 
 /// The clauses Windows gave composition `preedit`, if it's the one last read.
 pub(crate) fn take_clauses(window: &winit::window::Window, preedit: &str) -> Vec<Clause> {
-    let Some((_, k)) = key(window) else { return Vec::new() };
+    let Some((_, k)) = key(window) else {
+        return Vec::new();
+    };
     WINDOWS.with_borrow_mut(|all| match all.get_mut(&k).and_then(|w| w.clauses.take()) {
         Some((text, clauses)) if text == preedit => clauses,
         _ => Vec::new(),
@@ -76,16 +83,28 @@ pub(crate) fn take_select(window: &winit::window::Window) -> Option<Range<usize>
     WINDOWS.with_borrow_mut(|all| all.get_mut(&k).and_then(|w| w.select.take()))
 }
 
-unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
     match message {
         WM_IME_COMPOSITION if lparam as u32 & GCS_COMPSTR != 0 => {
             // SAFETY: this window's own input context, released at once.
             let clauses = unsafe { read_clauses(hwnd) };
-            WINDOWS.with_borrow_mut(|all| { if let Some(w) = all.get_mut(&(hwnd as usize)) { w.clauses = clauses; } });
+            WINDOWS.with_borrow_mut(|all| {
+                if let Some(w) = all.get_mut(&(hwnd as usize)) {
+                    w.clauses = clauses;
+                }
+            });
         }
         WM_IME_REQUEST if matches!(wparam as u32, IMR_RECONVERTSTRING | IMR_DOCUMENTFEED) => {
             let feed = wparam as u32 == IMR_DOCUMENTFEED;
-            let answer = WINDOWS.with_borrow(|all| all.get(&(hwnd as usize)).and_then(|w| w.text.clone()));
+            let answer =
+                WINDOWS.with_borrow(|all| all.get(&(hwnd as usize)).and_then(|w| w.text.clone()));
             if let Some(text) = answer {
                 // SAFETY: `lparam` is null (asking the size) or the input method's buffer of that size.
                 return unsafe { reconvert_string(&text, feed, lparam as *mut RECONVERTSTRING) };
@@ -93,7 +112,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
         }
         WM_IME_REQUEST if wparam as u32 == IMR_CONFIRMRECONVERTSTRING && lparam != 0 => {
             return WINDOWS.with_borrow_mut(|all| {
-                let Some(w) = all.get_mut(&(hwnd as usize)) else { return 0 };
+                let Some(w) = all.get_mut(&(hwnd as usize)) else {
+                    return 0;
+                };
                 let Some(text) = &w.text else { return 0 };
                 // SAFETY: the input method's RECONVERTSTRING, as this window wrote it.
                 let rs = unsafe { &*(lparam as *const RECONVERTSTRING) };
@@ -102,9 +123,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
             });
         }
         WM_NCDESTROY => {
-            WINDOWS.with_borrow_mut(|all| { all.remove(&(hwnd as usize)); });
+            WINDOWS.with_borrow_mut(|all| {
+                all.remove(&(hwnd as usize));
+            });
             // SAFETY: removes this subclass from the window it was installed on.
-            unsafe { RemoveWindowSubclass(hwnd, Some(procedure), SUBCLASS); }
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(procedure), SUBCLASS);
+            }
         }
         _ => {}
     }
@@ -119,22 +144,13 @@ fn byte_at(units: &[u16], end: usize) -> Option<usize> {
 }
 
 fn reconversion_range(text: &ImeText, offset: u32, length: u32) -> Option<Range<usize>> {
-    if offset & 1 != 0 { return None; }
+    if offset & 1 != 0 {
+        return None;
+    }
     let units: Vec<_> = text.text.encode_utf16().collect();
     let start = (offset / 2) as usize;
     let end = start.checked_add(length as usize)?;
     Some(text.start + byte_at(&units, start)?..text.start + byte_at(&units, end)?)
-}
-
-#[cfg(test)]
-#[test]
-fn reconversion_uses_byte_offsets_and_utf16_lengths() {
-    let text = ImeText { text: "a🐟本".into(), start: 7, selection: 0..0 };
-    assert_eq!(reconversion_range(&text, 2, 2), Some(8..12));
-    assert_eq!(reconversion_range(&text, 6, 1), Some(12..15));
-    for (off, len) in [(1, 1), (2, 1), (4, 1), (6, u32::MAX)] {
-        assert_eq!(reconversion_range(&text, off, len), None);
-    }
 }
 
 /// The composition string's clauses: byte ranges from `GCS_COMPCLAUSE`'s UTF-16 boundaries,
@@ -143,10 +159,14 @@ unsafe fn read_clauses(hwnd: HWND) -> Option<(String, Vec<Clause>)> {
     // SAFETY: the caller's window; the context is released before returning.
     unsafe {
         let himc = ImmGetContext(hwnd);
-        if himc.is_null() { return None; }
+        if himc.is_null() {
+            return None;
+        }
         let read = |what: u32| -> Vec<u8> {
             let n = ImmGetCompositionStringW(himc, what, std::ptr::null_mut(), 0);
-            if n <= 0 { return Vec::new(); }
+            if n <= 0 {
+                return Vec::new();
+            }
             let mut buf = vec![0u8; n as usize];
             let got = ImmGetCompositionStringW(himc, what, buf.as_mut_ptr().cast(), n as u32);
             buf.truncate(got.max(0) as usize);
@@ -154,16 +174,31 @@ unsafe fn read_clauses(hwnd: HWND) -> Option<(String, Vec<Clause>)> {
         };
         let (comp, clause, attr) = (read(GCS_COMPSTR), read(GCS_COMPCLAUSE), read(GCS_COMPATTR));
         ImmReleaseContext(hwnd, himc);
-        let units: Vec<u16> = comp.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let units: Vec<u16> = comp
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
         let text = String::from_utf16(&units).ok()?;
-        let bounds: Vec<usize> = clause.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect();
-        let clauses = bounds.windows(2).filter(|w| w[0] < w[1] && w[1] <= units.len()).filter_map(|w| {
-            let c = Clause::new(byte_at(&units, w[0])?..byte_at(&units, w[1])?);
-            Some(match attr.get(w[0]).map(|&a| a as u32) {
-                Some(ATTR_TARGET_CONVERTED | ATTR_TARGET_NOTCONVERTED) => c.target(),
-                _ => c,
+        let bounds: Vec<usize> = clause
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&bytes| u32::from_le_bytes(bytes) as usize)
+            .collect();
+        let clauses = bounds
+            .windows(2)
+            .filter(|w| w[0] < w[1] && w[1] <= units.len())
+            .filter_map(|w| {
+                let c = Clause::new(byte_at(&units, w[0])?..byte_at(&units, w[1])?);
+                Some(match attr.get(w[0]).map(|&a| a as u32) {
+                    Some(ATTR_TARGET_CONVERTED | ATTR_TARGET_NOTCONVERTED) => c.target(),
+                    _ => c,
+                })
             })
-        }).collect();
+            .collect();
         Some((text, clauses))
     }
 }
@@ -175,8 +210,14 @@ unsafe fn reconvert_string(text: &ImeText, feed: bool, rs: *mut RECONVERTSTRING)
     let units: Vec<u16> = text.text.encode_utf16().collect();
     let head = std::mem::size_of::<RECONVERTSTRING>();
     let size = head + (units.len() + 1) * 2;
-    if rs.is_null() { return size as LRESULT; }
-    let unit = |byte: usize| text.text[..byte.min(text.text.len())].encode_utf16().count() as u32;
+    if rs.is_null() {
+        return size as LRESULT;
+    }
+    let unit = |byte: usize| {
+        text.text[..byte.min(text.text.len())]
+            .encode_utf16()
+            .count() as u32
+    };
     let (a, b) = match (feed, &text.selection) {
         (true, s) => (unit(s.end), unit(s.end)),
         (false, s) if !s.is_empty() => (unit(s.start), unit(s.end)),
@@ -187,7 +228,9 @@ unsafe fn reconvert_string(text: &ImeText, feed: bool, rs: *mut RECONVERTSTRING)
     };
     // SAFETY: the input method's buffer holds `size` bytes: the struct, then the string.
     unsafe {
-        if ((*rs).dwSize as usize) < size { return 0; }
+        if ((*rs).dwSize as usize) < size {
+            return 0;
+        }
         *rs = RECONVERTSTRING {
             dwSize: size as u32,
             dwVersion: 0,
@@ -204,3 +247,6 @@ unsafe fn reconvert_string(text: &ImeText, feed: bool, rs: *mut RECONVERTSTRING)
     }
     size as LRESULT
 }
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;
