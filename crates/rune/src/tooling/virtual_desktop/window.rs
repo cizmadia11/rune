@@ -98,6 +98,7 @@ trait DesktopApp {
     fn rt(&self) -> &RuntimeCore;
     fn rt_mut(&mut self) -> &mut RuntimeCore;
     fn with_driver(&mut self, f: &mut dyn FnMut(&mut RuntimeCore, &mut dyn AppDriver));
+    fn allows_close(&mut self) -> bool;
     fn run_on_close(&mut self);
     fn run_on_reopen(&mut self, has_visible_windows: bool) -> bool;
     fn drain_updates(&mut self, menus: &mut crate::native_menu::MenuGuard) -> WindowRequests;
@@ -139,7 +140,7 @@ struct TypedDesktopApp<S: 'static> {
     rt: Runtime<S>,
     shared: Arc<Shared<S>>,
     comp: Option<Box<dyn Compositor<S>>>,
-    on_close: Option<fn(&mut S, &mut crate::Tx)>,
+    close: crate::app::CloseHooks<S>,
     on_reopen: Option<fn(&mut S, bool, &mut crate::Tx) -> bool>,
 }
 
@@ -150,9 +151,8 @@ impl<S: 'static> DesktopApp for TypedDesktopApp<S> {
         let (core, mut driver) = self.rt.split_mut();
         f(core, &mut driver);
     }
-    fn run_on_close(&mut self) {
-        if let Some(f) = self.on_close { self.rt.update(f); }
-    }
+    fn allows_close(&mut self) -> bool { self.close.allows(&mut self.rt) }
+    fn run_on_close(&mut self) { self.close.notify(&mut self.rt); }
     fn run_on_reopen(&mut self, has_visible_windows: bool) -> bool {
         let Some(f) = self.on_reopen else { return false };
         let mut handled = false;
@@ -265,8 +265,9 @@ impl Window {
         let own = app.resolve_args(inherited_window_args(args, selected));
         let comp = app.compositor.take();
         let on_frame_encoded = app.on_frame_encoded.take();
-        let (open, keep_running, fit_height, on_close, on_reopen) = (
-            app.open, app.keep_running, app.fit_content_height, app.on_close, app.on_reopen,
+        let close = std::mem::take(&mut app.close);
+        let (open, keep_running, fit_height, on_reopen) = (
+            app.open, app.keep_running, app.fit_content_height, app.on_reopen,
         );
         let native = std::mem::take(&mut app.macos_window);
         let (chrome, titlebar) = (app.chrome, app.titlebar);
@@ -283,7 +284,7 @@ impl Window {
         }
         rt.configure(runtime);
         let (shared_core, shortcuts_core) = (shared.core.clone(), shared.shortcuts.core.clone());
-        let typed = Box::new(TypedDesktopApp { rt, shared, comp, on_close, on_reopen });
+        let typed = Box::new(TypedDesktopApp { rt, shared, comp, close, on_reopen });
         Self::from_app(typed, WindowInit {
             key,
             shared_core,
@@ -412,7 +413,7 @@ impl Window {
 
     /// As the native host closes (`Life::closes`): a headless window always exists.
     fn close(&mut self) {
-        if !self.life.closes(self.keep_running, true) { return; }
+        if !self.life.closes(self.keep_running, true) || !self.app.allows_close() { return; }
         self.app.run_on_close();
         self.hide();
         if !self.keep_running {

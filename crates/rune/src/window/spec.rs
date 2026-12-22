@@ -301,6 +301,8 @@ impl<S: 'static> WindowSpec<S> {
         on_rest(f: fn(&mut S, &mut crate::Tx) -> bool);
         /// This window's editor's input method events, like `App::on_ime`.
         on_ime(f: fn(&mut S, &crate::Ime, &mut crate::Tx) -> bool);
+        /// Return false to keep this window open, like [`App::on_close_requested`].
+        on_close_requested(f: fn(&mut S, &mut crate::Tx) -> bool);
         /// Runs whenever this window closes, like `App::on_close`.
         on_close(f: fn(&mut S, &mut crate::Tx));
         /// Runs in this window when the app starts to quit, like `App::on_quit`.

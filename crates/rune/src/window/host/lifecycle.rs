@@ -353,7 +353,16 @@ impl Host {
         }
     }
 
-    pub(in crate::window) fn close(&mut self, event_loop: &ActiveEventLoop) {
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        // The fast-exit decision belongs only to this request, even if it is vetoed.
+        let ends = std::mem::take(&mut self.ends_app) && !self.keep_running && cfg!(target_os = "windows");
+        let closes = self.closes();
+        if closes && !self.app.allows_close() {
+            self.clipboard.flush_core(self.app.rt_mut());
+            self.app.rt_mut().schedule_pending_wakes();
+            if let Some(w) = self.shown_win() { w.request_redraw(); }
+            return;
+        }
         self.app.rt_mut().minimize_step(MinimizeEvent::Lost);
         if let Some(w) = &mut self.win {
             w.first_frame.hide();
@@ -361,12 +370,11 @@ impl Host {
             { w.native.prime.stop(); }
         }
         self.secure_input.set(false);
-        if !self.closes() { return; }
+        if !closes { return; }
         crate::marks::mark("window.close");
         // The last window of an app that ends fast goes as a bare window's close does: its hook,
         // then the window destroyed at once, with no hide before it. The quit runs after it and
         // the process ends without dropping the window.
-        let ends = std::mem::take(&mut self.ends_app) && !self.keep_running && cfg!(target_os = "windows");
         // Off the screen first: the close looks done at once and `on_close` runs unseen.
         if !ends && let Some(w) = self.shown_win() { w.hide(); }
         crate::marks::mark("window.close.hidden");

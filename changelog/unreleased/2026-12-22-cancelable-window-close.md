@@ -1,0 +1,1 @@
+- `App::on_close_requested` and `WindowSpec::on_close_requested` can keep a window open while you confirm unsaved edits. Return `false` to cancel the close, then call `Tx::close_window` after saving or discarding to ask again.
