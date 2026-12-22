@@ -568,7 +568,7 @@ let app = rune::App::new(spec)
     .release_gpu_when_closed()     // optional: drop the GPU device while closed
     .accessory()                   // macOS: menu-bar app, no Dock icon (h.set_dock_icon(true) shows it)
     .standard_menus()              // macOS: Edit, Minimize ⌘M and Close ⌘W (no Quit); regular apps get them anyway
-    .on_close(|s, tx| ..)          // runs before every close; tx.quit() quits instead
+    .on_close(|s, tx| ..)          // runs on an accepted close
     .on_reopen(|s, has_visible, tx| false); // macOS: Dock icon clicked; true skips the default
     // .window_options(WindowOptions { max_size, resizable, .. }) for this window
 let handle = app.handle();     // AppHandle<S>: Clone + Send + Sync, usable before run
@@ -576,11 +576,23 @@ std::thread::spawn(move || {
     handle.activate(token);    // show + focus with a forwarded XDG activation token
     handle.open();             // show + focus without one
     handle.update(|s, tx| ..); // change state on the UI thread; commits on the next frame
-    handle.close();            // as the close button (on_close runs)
+    handle.close();            // same request as the close button
     handle.minimize();         // as the minimize button
     handle.quit();             // run returns; on web, unmounts
 });
 app.run();
+```
+
+For unsaved work, use `on_close_requested` on `App` or `WindowSpec`. Returning false keeps
+the window open and skips `on_close`. After saving or discarding the edits, clear `dirty` and
+call `tx.close_window()` from the confirmation handler. Programmatic closes ask again, just
+like the close button. App quit and session shutdown go through `on_quit` separately.
+
+```rust
+let app = rune::App::new(spec).on_close_requested(|s, _| {
+    if s.dirty { s.show_save_prompt = true; }
+    !s.dirty
+});
 ```
 
 - Every handle call wakes the loop; nothing polls. Updates run in call order on the main thread

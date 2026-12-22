@@ -36,6 +36,7 @@ pub(in crate::window) trait WindowApp {
 
     fn enter_turn(&mut self) -> bool;
     fn leave_turn(&mut self);
+    fn allows_close(&mut self) -> bool;
     fn run_on_close(&mut self);
     fn run_on_quit(&mut self) -> bool;
     fn run_on_rest(&mut self);
@@ -177,7 +178,7 @@ pub(super) struct TypedWindowApp<S: 'static> {
     pub(super) shared: Arc<Shared<S>>,
     pub(super) comp: Option<Box<dyn Compositor<S>>>,
     pub(super) on_frame_drawn: Option<OnFrameDrawn<S>>,
-    pub(super) on_close: Option<fn(&mut S, &mut Tx)>,
+    pub(super) close: crate::app::CloseHooks<S>,
     pub(super) on_rest: Option<fn(&mut S, &mut Tx) -> bool>,
     pub(super) on_quit: Option<fn(&mut S, &mut Tx)>,
     pub(super) on_reopen: Option<fn(&mut S, bool, &mut Tx) -> bool>,
@@ -206,11 +207,9 @@ impl<S: 'static> WindowApp for TypedWindowApp<S> {
         }
     }
 
-    fn run_on_close(&mut self) {
-        if let Some(f) = self.on_close {
-            self.rt.update(f);
-        }
-    }
+    fn allows_close(&mut self) -> bool { self.close.allows(&mut self.rt) }
+
+    fn run_on_close(&mut self) { self.close.notify(&mut self.rt); }
 
     fn run_on_quit(&mut self) -> bool {
         let Some(f) = self.on_quit else { return false };

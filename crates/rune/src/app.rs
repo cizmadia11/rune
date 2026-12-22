@@ -63,7 +63,7 @@ pub struct App<S: 'static> {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) standard_menus: bool,
     pub(crate) keep_running: bool,
-    pub(crate) on_close: Option<fn(&mut S, &mut Tx)>,
+    pub(crate) close: CloseHooks<S>,
     pub(crate) on_quit: Option<fn(&mut S, &mut Tx)>,
     pub(crate) turn_scope: Option<TurnScope<S>>,
     pub(crate) on_rest: Option<fn(&mut S, &mut Tx) -> bool>,
@@ -118,7 +118,7 @@ impl<S: 'static> App<S> {
             accessory: false,
             standard_menus: false,
             keep_running: false,
-            on_close: None,
+            close: CloseHooks::default(),
             on_quit: None,
             turn_scope: None,
             on_rest: None,
@@ -423,14 +423,6 @@ impl<S: 'static> App<S> {
         self
     }
 
-    /// Runs whenever the window closes (close button, `Tx::close_window`, `AppHandle::close`,
-    /// macOS Quit from the menu, Cmd-Q or the Dock), before it goes: flush drafts, stop previews.
-    /// Its `Tx::quit` quits.
-    pub fn on_close(mut self, f: fn(&mut S, &mut Tx)) -> Self {
-        self.on_close = Some(f);
-        self
-    }
-
     /// Runs once in every open window when the app starts to quit, before any window closes
     /// for it: `Tx::quit` or `AppHandle::quit` from any window, the last window closing (in the
     /// windows still open), macOS Quit (⌘Q, the Dock, logout, restart and shutdown), and a
@@ -707,8 +699,7 @@ impl<S: 'static> AppHandle<S> {
     #[inline]
     pub fn activate(&self, token: impl Into<String>) { self.shared.core.activate(token.into()); }
 
-    /// Close the window as the close button would (`App::on_close` runs; without
-    /// `keep_running` the app quits).
+    /// Request a close as the close button would. [`App::on_close_requested`] can veto it.
     #[inline]
     pub fn close(&self) { self.shared.core.close(); }
 
@@ -769,6 +760,8 @@ impl<S: 'static> AppHandle<S> {
     }
 }
 
+mod close;
+pub(crate) use close::CloseHooks;
 mod config;
 pub(crate) use config::RuntimeConfig;
 mod requests;

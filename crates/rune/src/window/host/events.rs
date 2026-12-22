@@ -301,7 +301,10 @@ impl Host {
                 }
             }
             WindowEvent::CloseRequested => {
-                self.close(event_loop);
+                // Run the same shell turn as a caption click, including any dialog
+                // the app asks for when it declines the close.
+                self.app.rt_mut().shell_request.get_or_insert(crate::el::Shell::Close);
+                self.shell(event_loop);
                 return;
             }
             WindowEvent::HoveredFile(path) => {

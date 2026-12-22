@@ -379,7 +379,7 @@ impl Tx {
         self.wakes.push(std::time::Duration::from_secs_f64((due - self.clock).max(0.0)));
     }
 
-    /// Close the window after this handler, as the close button would (`App::on_close` runs).
+    /// Request a close after this handler. [`crate::App::on_close_requested`] can veto it.
     pub fn close_window(&mut self) {
         self.shell = self.shell.max(Some(Shell::Close));
     }

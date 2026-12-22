@@ -183,6 +183,19 @@ fn output_pixels_fit_a_texture() {
     assert_eq!(pixels((10.0, 10.0), f32::INFINITY, 8192), None);
 }
 
+#[test]
+fn a_default_window_closes_without_any_hooks() {
+    use crate::{AppSpec, WindowHandle, WindowSpec, el};
+    let spec = WindowSpec::new("w", AppSpec::new("W", (100.0, 100.0), || (), |_, _| el()));
+    let handle = WindowHandle::new("w");
+    let mut w = Window::new(spec, Some(handle.clone()), &Args::default(), true, true, 1.0);
+    let desktop = VirtualDesktop::from_script(None, 1.0).unwrap();
+    assert!(w.visible());
+    handle.close();
+    w.drain(&desktop, 0.0);
+    assert!(!w.visible() && !w.reopen_candidate().reopenable && !w.pending());
+}
+
 /// A window closed for good runs no more close hooks, even when its own `on_close` asks to
 /// close again.
 #[test]
@@ -196,6 +209,116 @@ fn a_finished_window_runs_its_close_hook_once() {
     w.drain(&desktop, 0.0);
     assert_eq!(w.rt_mut::<u32>().state, 1);
     assert!(!w.visible() && !w.reopen_candidate().reopenable);
+}
+
+#[test]
+fn close_veto_keeps_the_editor_live_until_save_and_close() {
+    use crate::{App, AppSpec, Cx, El, Key, KeyEvent, TextEdit, WindowHandle, WindowSpec, col, el, text_input};
+
+    #[derive(Default)]
+    struct Editor {
+        draft: TextEdit,
+        saved: String,
+        requests: usize,
+        events: Vec<&'static str>,
+    }
+    fn view(s: &Editor, _: &mut Cx<Editor>) -> El {
+        let field = text_input(&s.draft, crate::tok::type_::BODY).key("draft").size(180.0, 30.0)
+            .on_edit(|s: &mut Editor| &mut s.draft);
+        let mut root = col().child(field);
+        if s.requests > 0 {
+            root = root.child(el().key("confirm").size(100.0, 20.0).role("button").label("Save and close")
+                .on_press_tx(|s: &mut Editor, tx| {
+                    s.saved.clone_from(&s.draft.text);
+                    tx.close_window();
+                }));
+        }
+        root
+    }
+    let app = App::new(AppSpec::new("Editor", (200.0, 100.0), Editor::default, view))
+        .on_close_requested(|s, _| {
+            s.requests += 1;
+            s.saved == s.draft.text
+        })
+        .on_close(|s, _| s.events.push("closed"))
+        .on_visibility(|s, visible, _| s.events.push(if visible { "shown" } else { "hidden" }));
+    let handle = app.handle();
+    let window = WindowHandle::new("editor");
+    let mut w = Window::new(WindowSpec::from_app("editor", app), Some(window.clone()), &Args::default(), true, true, 1.0);
+    let desktop = VirtualDesktop::from_script(None, 1.0).unwrap();
+    w.start(&desktop);
+    w.focus(true);
+    w.advance(0.0);
+    w.rt_mut::<Editor>().update(|s, _| s.draft.focused = true);
+    w.advance(0.0);
+    let mut link = crate::AccessibilityLink::new();
+    link.activate();
+    assert!(link.service(w.rt_mut::<Editor>(), "Editor").unwrap().tree.is_some());
+
+    // The edit and the close arrive between the same two frames.
+    w.rt_mut::<Editor>().key(KeyEvent { key: Key::Text("a".into()), mods: Default::default() });
+    window.close();
+    w.drain(&desktop, 0.0);
+    assert!(w.visible() && handle.is_visible() && w.stale());
+    assert_eq!(w.reopen_candidate().hidden_at, None);
+    w.advance(0.0);
+    assert!(w.find("confirm").is_some());
+    let update = link.service(w.rt_mut::<Editor>(), "Editor").expect("the prompt appeared");
+    assert!(update.tree.is_none(), "the same accessibility tree stays active");
+    assert!(update.nodes.iter().any(|(_, n)| n.author_id() == Some("confirm")));
+    assert_eq!(w.rt_mut::<Editor>().state.requests, 1);
+
+    // The same focused field still receives input. Another request can be declined too.
+    w.rt_mut::<Editor>().key(KeyEvent { key: Key::Text("b".into()), mods: Default::default() });
+    w.advance(0.0);
+    handle.close();
+    w.drain(&desktop, 0.0);
+    let s = &w.rt_mut::<Editor>().state;
+    assert_eq!(s.draft.text, "ab");
+    assert_eq!(s.requests, 2);
+    assert!(s.events.is_empty(), "no close, hide or reopen during a veto");
+
+    assert!(w.rt_mut::<Editor>().accessibility_action("confirm", accesskit::Action::Click, None));
+    w.advance(0.0);
+    w.drain(&desktop, 0.0);
+    assert!(!w.visible() && !handle.is_visible() && !w.reopen_candidate().reopenable);
+    window.close();
+    handle.open();
+    w.drain(&desktop, 0.0);
+    assert!(!w.visible());
+    let s = &w.rt_mut::<Editor>().state;
+    assert_eq!(s.saved, "ab");
+    assert_eq!(s.requests, 3);
+    assert_eq!(s.events, ["closed", "hidden"]);
+}
+
+#[test]
+fn close_veto_precedes_keep_running_and_coalesces_a_nested_close() {
+    use crate::{App, AppSpec, WindowSpec, el};
+    let app = App::new(AppSpec::new("W", (100.0, 100.0), String::new, |_, _| el())).keep_running();
+    let handle = app.handle();
+    let spec = WindowSpec::from_app("w", app)
+        .on_close_requested(|log, tx| {
+            log.push('?');
+            tx.close_window();
+            log.len() > 1
+        })
+        .on_close(|log, _| log.push('!'));
+    let mut w = Window::new(spec, None, &Args::default(), true, true, 1.0);
+    let desktop = VirtualDesktop::from_script(None, 1.0).unwrap();
+    w.rt_mut::<String>().update(|_, tx| tx.close_window());
+    w.drain(&desktop, 0.0);
+    assert!(w.visible() && !w.pending());
+    assert_eq!(w.rt_mut::<String>().state, "?");
+    handle.close();
+    w.drain(&desktop, 0.0);
+    assert!(!w.visible() && w.reopen_candidate().reopenable);
+    handle.close();
+    w.drain(&desktop, 0.0);
+    handle.open();
+    w.drain(&desktop, 0.0);
+    assert!(w.visible());
+    assert_eq!(w.rt_mut::<String>().state, "??!");
 }
 
 #[test]

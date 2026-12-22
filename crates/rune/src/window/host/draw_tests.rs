@@ -83,7 +83,7 @@ impl MockWindowFrame {
             shared,
             comp: None,
             on_frame_drawn: None,
-            on_close: None,
+            close: Default::default(),
             on_rest: None,
             on_quit: None,
             on_reopen: None,
