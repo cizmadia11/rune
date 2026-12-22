@@ -112,6 +112,89 @@ fn a_handlers_dialog_waits_open_and_its_answer_runs_on_a_later_frame() {
 }
 
 #[test]
+fn open_files_delivers_one_ordered_answer_on_the_next_frame() {
+    type Answers = Vec<OpenFilesResult>;
+    let mut rt = Runtime::new(
+        Answers::new(),
+        |_, _| el(),
+        (200.0, 100.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let options = FileDialogOptions {
+        title: "Add PDFs".into(),
+        directory: Some("/文档".into()),
+        ..Default::default()
+    }
+    .filter("PDF", &["pdf"]);
+    let choices = [
+        None,
+        Some(vec!["/文档/一.pdf".into()]),
+        Some(vec!["z.pdf".into(), "📄 二.pdf".into(), "a.pdf".into()]),
+    ];
+    for (i, choice) in choices.into_iter().enumerate() {
+        rt.update(|_, tx| {
+            tx.open_files(options.clone(), |s: &mut Answers, answer, _| s.push(answer));
+        });
+        assert_eq!(rt.file_dialog(), Some((FileDialogKind::Open, &options)));
+        assert!(rt.file_dialog_allows_multiple());
+        assert_eq!(
+            rt.file_dialog_json().unwrap(),
+            serde_json::json!({
+                "kind": "open", "multiple": true, "title": "Add PDFs", "directory": "/文档",
+                "filters": [{"name": "PDF", "extensions": ["pdf"]}]
+            })
+        );
+        assert!(rt.resolve_files_dialog(Some(vec![])).is_err());
+        rt.resolve_files_dialog(choice.clone()).unwrap();
+        assert!(rt.file_dialog().is_none());
+        assert!(!rt.file_dialog_allows_multiple());
+        assert!(rt.resolve_files_dialog(None).is_err());
+        assert_eq!(rt.state.len(), i);
+        rt.frame((i + 1) as f64 / 60.0);
+        assert_eq!(rt.state[i], Ok(choice));
+    }
+    assert_eq!(rt.state.len(), 3);
+}
+
+#[test]
+fn single_dialogs_reject_extra_paths_and_still_accept_the_original_answer() {
+    let mut rt = Runtime::new(
+        Import::default(),
+        import,
+        (200.0, 100.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    for kind in [
+        FileDialogKind::Open,
+        FileDialogKind::Save,
+        FileDialogKind::Folder,
+    ] {
+        rt.update(|_, tx| {
+            let options = FileDialogOptions::default();
+            let answer = |s: &mut Import, result: FileDialogResult, _: &mut Tx| {
+                s.answers.push(result.map_err(|e| e.0))
+            };
+            match kind {
+                FileDialogKind::Open => tx.open_file(options, answer),
+                FileDialogKind::Save => tx.save_file(options, answer),
+                FileDialogKind::Folder => tx.open_folder(options, answer),
+            }
+        });
+        assert!(!rt.file_dialog_allows_multiple());
+        assert!(
+            rt.resolve_files_dialog(Some(vec!["a".into(), "b".into()]))
+                .is_err()
+        );
+        assert_eq!(rt.file_dialog().unwrap().0, kind);
+        rt.resolve_file_dialog(Some("选".into())).unwrap();
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.answers, vec![Ok(Some("选".into())); 3]);
+}
+
+#[test]
 fn a_folder_dialog_waits_open_as_a_folder_and_answers_with_the_folder() {
     fn view(_: &Import, _: &mut Cx<Import>) -> El {
         el().key("open")
@@ -202,7 +285,7 @@ fn a_host_shows_the_dialog_once_and_answers_it_by_id() {
     rt.frame(0.0);
     press(&mut rt);
     let (id, kind, _) = rt.take_file_dialog().expect("the host takes it");
-    assert_eq!(kind, FileDialogKind::Open);
+    assert_eq!(kind, DialogKind::Single(FileDialogKind::Open));
     assert!(
         rt.take_file_dialog().is_none(),
         "showing, so not taken again"

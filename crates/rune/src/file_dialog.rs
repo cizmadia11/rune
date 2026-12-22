@@ -2,10 +2,11 @@
 //! Native futures use rfd on macOS and Windows, and the XDG desktop portal's FileChooser
 //! over zbus on Linux.
 //!
-//! A handler can also ask with [`Tx::open_file`], [`Tx::save_file`] or [`Tx::open_folder`]: the window shows the
-//! dialog once the handler's frame is done, and the answer runs the callback as an action on
-//! a later frame. Headless runs keep the dialog open in `--tree` (`fileDialog`) until a
-//! script's `{"type": "file-dialog", "path": …}` or `{"type": "file-dialog-cancel"}` answers it.
+//! A handler can also ask with [`Tx::open_file`], [`Tx::open_files`], [`Tx::save_file`] or
+//! [`Tx::open_folder`]. The window shows the dialog once the handler's frame is done, and the
+//! answer runs the callback as an action on a later frame. Headless runs keep the dialog open
+//! in `--tree` (`fileDialog`) until a script's `file-dialog` (with `path` or `paths`) or
+//! `file-dialog-cancel` answers it.
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -26,9 +27,9 @@ mod portal;
 ))]
 mod portal_format;
 #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
-use portal::show as native;
-#[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
 pub(crate) use portal::window_focus;
+#[cfg(all(feature = "native-file-dialog", windows))]
+mod win32;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileDialogOptions {
@@ -149,6 +150,11 @@ impl FileDialogs {
     }
 }
 
+#[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
+async fn native(kind: FileDialogKind, options: FileDialogOptions) -> FileDialogResult {
+    single_path(portal::show(DialogKind::Single(kind), options).await)
+}
+
 #[cfg(all(
     feature = "native-file-dialog",
     any(target_os = "macos", target_os = "windows")
@@ -209,10 +215,33 @@ async fn native(
 /// when the user cancels, or why no dialog could show.
 pub type FileDialogResult = Result<Option<PathBuf>, FileDialogError>;
 
-pub(crate) type AnswerFn = Box<dyn FnOnce(crate::states::States<'_>, FileDialogResult, &mut Tx)>;
+/// The files chosen in [`Tx::open_files`], in dialog order, or `Ok(None)` on cancellation.
+pub type OpenFilesResult = Result<Option<Vec<PathBuf>>, FileDialogError>;
+
+fn single_path(result: OpenFilesResult) -> FileDialogResult {
+    Ok(result?.and_then(|paths| paths.into_iter().next()))
+}
+
+// Keep the public FileDialogKind exhaustive for callers matching Open, Save and Folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DialogKind {
+    Single(FileDialogKind),
+    OpenFiles,
+}
+
+impl DialogKind {
+    pub(crate) fn base(self) -> FileDialogKind {
+        match self {
+            Self::Single(kind) => kind,
+            Self::OpenFiles => FileDialogKind::Open,
+        }
+    }
+}
+
+pub(crate) type AnswerFn = Box<dyn FnOnce(crate::states::States<'_>, OpenFilesResult, &mut Tx)>;
 
 pub(crate) struct Request {
-    pub kind: FileDialogKind,
+    pub kind: DialogKind,
     pub options: FileDialogOptions,
     pub on_answer: AnswerFn,
 }
@@ -239,7 +268,7 @@ impl std::fmt::Debug for Call {
 /// The runtime's dialog, from the request until its answer is queued.
 pub(crate) struct Pending {
     pub id: u64,
-    pub kind: FileDialogKind,
+    pub kind: DialogKind,
     pub options: FileDialogOptions,
 }
 
@@ -305,8 +334,10 @@ impl Pending {
             .iter()
             .map(|(name, ext)| serde_json::json!({ "name": name, "extensions": ext }))
             .collect();
-        let mut v =
-            serde_json::json!({ "kind": self.kind.name(), "title": o.title, "filters": filters });
+        let mut v = serde_json::json!({ "kind": self.kind.base().name(), "title": o.title, "filters": filters });
+        if self.kind == DialogKind::OpenFiles {
+            v["multiple"] = true.into();
+        }
         if let Some(dir) = &o.directory {
             v["directory"] = dir.display().to_string().into();
         }
@@ -345,6 +376,16 @@ impl Tx {
         self.file_dialog(FileDialogKind::Open, options, on_answer);
     }
 
+    /// Like [`Tx::open_file`], allowing one or more files. The callback receives all paths
+    /// in dialog order on a later frame, `Ok(None)` on cancellation, or a dialog error.
+    pub fn open_files<S: 'static>(
+        &mut self,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, OpenFilesResult, &mut Tx) + 'static,
+    ) {
+        self.request_dialog(DialogKind::OpenFiles, options, on_answer);
+    }
+
     /// [`Tx::open_file`] for a Save dialog: the path to write, which may not exist yet.
     pub fn save_file<S: 'static>(
         &mut self,
@@ -371,6 +412,17 @@ impl Tx {
         options: FileDialogOptions,
         on_answer: impl FnOnce(&mut S, FileDialogResult, &mut Tx) + 'static,
     ) {
+        self.request_dialog(DialogKind::Single(kind), options, move |s, result, tx| {
+            on_answer(s, single_path(result), tx);
+        });
+    }
+
+    fn request_dialog<S: 'static>(
+        &mut self,
+        kind: DialogKind,
+        options: FileDialogOptions,
+        on_answer: impl FnOnce(&mut S, OpenFilesResult, &mut Tx) + 'static,
+    ) {
         let on_answer: AnswerFn = Box::new(move |s, result, tx| {
             // None once the playground has dropped the stage that asked.
             if let Some(s) = s.cast::<S>() {
@@ -386,7 +438,7 @@ impl Tx {
     }
 }
 
-type DialogFuture = Pin<Box<dyn Future<Output = FileDialogResult>>>;
+type DialogFuture = Pin<Box<dyn Future<Output = OpenFilesResult>>>;
 
 /// One window's native file dialog: shows what its runtime asks for, and queues the answer
 /// after `wake` brings the host back to poll it. The dialog's future owns copies of the
@@ -475,7 +527,7 @@ impl Presenter {
         &mut self,
         rt: &mut crate::runtime::RuntimeCore,
         owner: windows_sys::Win32::Foundation::HWND,
-        show: impl FnOnce(FileDialogKind, FileDialogOptions) -> DialogFuture,
+        show: impl FnOnce(DialogKind, FileDialogOptions) -> DialogFuture,
     ) -> bool {
         if rt.file_dialog().is_none() {
             return false;
@@ -526,7 +578,7 @@ impl Drop for Presenter {
 }
 
 fn show_over(
-    kind: FileDialogKind,
+    kind: DialogKind,
     options: FileDialogOptions,
     window: &winit::window::Window,
 ) -> DialogFuture {
@@ -534,12 +586,31 @@ fn show_over(
         feature = "native-file-dialog",
         any(target_os = "macos", target_os = "windows")
     ))]
-    return Box::pin(rfd_show(rfd_dialog(options).set_parent(window), kind));
+    return match kind {
+        DialogKind::Single(kind) => {
+            let file = rfd_show(rfd_dialog(options).set_parent(window), kind);
+            Box::pin(async move { Ok(file.await?.map(|path| vec![path])) })
+        }
+        #[cfg(target_os = "macos")]
+        DialogKind::OpenFiles => {
+            let files = rfd_dialog(options).set_parent(window).pick_files();
+            Box::pin(async move {
+                Ok(files.await.filter(|files| !files.is_empty()).map(|files| {
+                    files
+                        .into_iter()
+                        .map(|file| file.path().to_owned())
+                        .collect()
+                }))
+            })
+        }
+        #[cfg(windows)]
+        DialogKind::OpenFiles => Box::pin(win32::open_files(window, options)),
+    };
     // The portal's parent is the focused window (`window_focus`).
     #[cfg(all(feature = "native-file-dialog", target_os = "linux"))]
     return {
         let _ = window;
-        Box::pin(native(kind, options))
+        Box::pin(portal::show(kind, options))
     };
     #[cfg(all(
         feature = "native-file-dialog",
@@ -547,7 +618,7 @@ fn show_over(
     ))]
     return {
         let _ = window;
-        Box::pin(native(kind, options))
+        Box::pin(async move { Ok(native(kind.base(), options).await?.map(|path| vec![path])) })
     };
     #[cfg(not(feature = "native-file-dialog"))]
     {

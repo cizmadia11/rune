@@ -1643,10 +1643,17 @@ Or ask from a handler, with no executor or waker to wire up:
   the window; asked for on a window that stays hidden, or on an overlay, the callback gets an
   error. Hiding or closing the window cancels an open dialog with `Ok(None)`.
 - Without the `native-file-dialog` feature, and on the web, the callback gets an error.
+- Use `tx.open_files(options, |s: &mut App, result, _| …)` to choose one or more files.
+  The callback receives `Ok(Some(paths))` with a `Vec<PathBuf>` in dialog order,
+  `Ok(None)` on cancellation, or `Err(FileDialogError)`.
 - Headless runs (`--tree`, scripts, tests) keep it open as `fileDialog` in `--tree` (kind,
   title, filters, directory, fileName) until `{"type": "file-dialog", "path": "/exports/a.json"}`
   or `{"type": "file-dialog-cancel"}` answers it. Tests read it with `Runtime::file_dialog()`
   and answer with `Runtime::resolve_file_dialog(Some(path))` or `(None)`.
+  A multi-file dialog has kind `open` with `"multiple": true` and
+  `Runtime::file_dialog_allows_multiple()` returns true. Answer with
+  `{"type": "file-dialog", "paths": ["b.pdf", "a.pdf"]}` or
+  `Runtime::resolve_files_dialog(Some(paths))`. Single paths and cancellation work as usual.
 
 ### Dragging out to other apps (`drag_out`)
 

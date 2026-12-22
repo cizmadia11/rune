@@ -1,0 +1,1 @@
+- `Tx::open_files` lets people choose one or more files in a single Open dialog. Its callback receives the paths in dialog order. Headless scripts can answer with a `paths` array on `file-dialog`.
