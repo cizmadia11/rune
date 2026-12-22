@@ -71,6 +71,36 @@ fn each_window_takes_its_tab_opt_in_and_titlebar_inset() {
     assert_eq!(window(true, true).1, 1.0, "borderless: no inset");
 }
 
+#[test]
+fn scripted_multi_file_dialog_answers_reach_the_virtual_window() {
+    use crate::{AppSpec, FileDialogOptions, OpenFilesResult, WindowSpec, el};
+    use crate::tooling::{ScriptEvent, parse_script};
+
+    type Answers = Vec<OpenFilesResult>;
+    let app = AppSpec::new("Import", (300.0, 100.0), Answers::new, |_, _| el());
+    let mut window = Window::new(WindowSpec::new("w", app), None, &Args::default(), true, true, 1.0);
+    window.rt_mut::<Answers>().frame(0.0);
+    let events = parse_script(json!([
+        {"type": "file-dialog-cancel"},
+        {"type": "file-dialog", "path": "one.pdf"},
+        {"type": "file-dialog", "paths": ["z.pdf", "文档.pdf", "a.pdf"]}
+    ]));
+    let paths = vec!["z.pdf".into(), "文档.pdf".into(), "a.pdf".into()];
+    let ScriptEvent::FileDialogPaths(public) = events[2].public().event else { panic!() };
+    assert_eq!(public, paths);
+    for (i, event) in events.into_iter().enumerate() {
+        window.rt_mut::<Answers>().update(|_, tx| {
+            tx.open_files(FileDialogOptions::default(), |s: &mut Answers, result, _| s.push(result));
+        });
+        assert!(window.file_dialog_open());
+        let Kind::FileDialog(answer) = event.kind else { panic!() };
+        window.resolve_file_dialog(answer).unwrap();
+        assert!(!window.file_dialog_open());
+        window.rt_mut::<Answers>().frame((i + 1) as f64 / 60.0);
+    }
+    assert_eq!(window.rt_mut::<Answers>().state, [Ok(None), Ok(Some(vec!["one.pdf".into()])), Ok(Some(paths))]);
+}
+
 type Log = std::rc::Rc<std::cell::RefCell<Vec<(usize, String)>>>;
 
 /// A window that only has a frame and visibility, and logs the pointer input it gets.
@@ -105,7 +135,7 @@ impl Member for Fake {
     fn popup_open(&self) -> bool { false }
     fn resolve_popup(&mut self, _: Option<&str>) -> Result<(), crate::PopupMenuError> { Ok(()) }
     fn file_dialog_open(&self) -> bool { false }
-    fn resolve_file_dialog(&mut self, _: Option<std::path::PathBuf>) -> Result<(), crate::FileDialogError> { Ok(()) }
+    fn resolve_file_dialog(&mut self, _: Option<Vec<std::path::PathBuf>>) -> Result<(), crate::FileDialogError> { Ok(()) }
     fn render(&mut self, _: &Gpu, _: &Slot, _: (u32, u32), _: f64, _: f64, _: Instant) {}
     fn flush_interaction(&mut self) {}
     fn backdrop_dark(&self) -> Option<bool> { None }

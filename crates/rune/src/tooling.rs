@@ -349,8 +349,8 @@ pub(crate) enum Kind {
     Menu(String),
     /// Answers the open pop-up menu: an item's id, or `None` to dismiss it.
     PopupMenu(Option<String>),
-    /// Answers the open file dialog: the chosen path, or `None` to cancel it.
-    FileDialog(Option<PathBuf>),
+    /// Answers the open file dialog with the chosen paths, or `None` to cancel it.
+    FileDialog(Option<Vec<PathBuf>>),
     Physical(crate::PhysicalInput),
     /// A registered global shortcut, delivered only to its handler.
     Shortcut(crate::Shortcut),
@@ -509,7 +509,11 @@ impl Ev {
             Kind::OpenUrl(url) => ScriptEvent::OpenUrl(url.clone()),
             Kind::Menu(item) => ScriptEvent::Menu(item.clone()),
             Kind::PopupMenu(picked) => ScriptEvent::PopupMenu(picked.clone()),
-            Kind::FileDialog(path) => ScriptEvent::FileDialog(path.clone()),
+            Kind::FileDialog(None) => ScriptEvent::FileDialog(None),
+            Kind::FileDialog(Some(paths)) => match paths.as_slice() {
+                [path] => ScriptEvent::FileDialog(Some(path.clone())),
+                _ => ScriptEvent::FileDialogPaths(paths.clone()),
+            },
             Kind::Physical(input) => ScriptEvent::Physical(*input),
             Kind::Shortcut(chord) => ScriptEvent::Shortcut(chord.clone()),
             Kind::Move => pointer(PointerAction::Move),

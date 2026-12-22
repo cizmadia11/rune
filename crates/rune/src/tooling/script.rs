@@ -276,8 +276,13 @@ pub(crate) fn parse_script(list: Value) -> Vec<Ev> {
             }
             "menu-cancel" => out.push(Ev { t, kind: Kind::PopupMenu(None), pos: Pos::Rel(0.0, 0.0) }),
             "file-dialog" => {
-                let path = e["path"].as_str().unwrap_or_else(|| die("file-dialog needs a \"path\" (file-dialog-cancel cancels)"));
-                out.push(Ev { t, kind: Kind::FileDialog(Some(path.into())), pos: Pos::Rel(0.0, 0.0) });
+                let paths = match (e.get("path"), e.get("paths")) {
+                    (Some(Value::String(path)), None) => vec![PathBuf::from(path)],
+                    (None, Some(Value::Array(paths))) if !paths.is_empty() => paths.iter()
+                        .map(|p| p.as_str().unwrap_or_else(|| die("file-dialog paths must be strings")).into()).collect(),
+                    _ => die("file-dialog needs a path or a nonempty paths array (file-dialog-cancel cancels)"),
+                };
+                out.push(Ev { t, kind: Kind::FileDialog(Some(paths)), pos: Pos::Rel(0.0, 0.0) });
             }
             "file-dialog-cancel" => out.push(Ev { t, kind: Kind::FileDialog(None), pos: Pos::Rel(0.0, 0.0) }),
             "mark" => {

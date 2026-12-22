@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::*;
 #[cfg(test)]
-use crate::file_dialog::FileDialogResult;
+use crate::file_dialog::{DialogKind, OpenFilesResult};
 use crate::file_dialog::{FileDialogError, FileDialogKind, FileDialogOptions};
 #[cfg(test)]
 use crate::popup_menu::Show;
@@ -441,18 +441,33 @@ impl<S: 'static> Runtime<S> {
     pub fn file_dialog(&self) -> Option<(FileDialogKind, &FileDialogOptions)> {
         self.core().file_dialog()
     }
+    /// Whether the pending Open dialog was requested with [`Tx::open_files`].
+    #[inline(always)]
+    pub fn file_dialog_allows_multiple(&self) -> bool {
+        self.core().file_dialog_allows_multiple()
+    }
     #[inline(always)]
     pub fn resolve_file_dialog(&mut self, path: Option<PathBuf>) -> Result<(), FileDialogError> {
         self.core_mut().resolve_file_dialog(path)
     }
+    /// Answer a pending dialog in order, or cancel with `None`. The callback runs next frame.
+    /// An empty selection or extra paths for a single selection leave the dialog open and
+    /// return an error.
+    #[inline(always)]
+    pub fn resolve_files_dialog(
+        &mut self,
+        paths: Option<Vec<PathBuf>>,
+    ) -> Result<(), FileDialogError> {
+        self.core_mut().resolve_files_dialog(paths)
+    }
     #[cfg(test)]
     #[inline(always)]
-    pub(crate) fn take_file_dialog(&mut self) -> Option<(u64, FileDialogKind, FileDialogOptions)> {
+    pub(crate) fn take_file_dialog(&mut self) -> Option<(u64, DialogKind, FileDialogOptions)> {
         self.core_mut().take_file_dialog()
     }
     #[cfg(test)]
     #[inline(always)]
-    pub(crate) fn answer_file_dialog(&mut self, id: u64, result: FileDialogResult) {
+    pub(crate) fn answer_file_dialog(&mut self, id: u64, result: OpenFilesResult) {
         self.core_mut().answer_file_dialog(id, result);
     }
     #[cfg(test)]

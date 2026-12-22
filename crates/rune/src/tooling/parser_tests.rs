@@ -32,9 +32,9 @@ fn script_events_answer_a_file_dialog() {
     let kinds: Vec<_> = parse_script(json!([{"t": 0.1, "type": "file-dialog", "path": "/exports/a.json"}, {"t": 0.2, "type": "file-dialog-cancel"}]))
         .into_iter().map(|e| {
             let ScriptEvent::FileDialog(public) = e.public().event else { panic!("public event lost the dialog answer") };
-            let Kind::FileDialog(path) = e.kind else { panic!("parsed as another event") };
-            assert_eq!(public, path);
-            path
+            let Kind::FileDialog(paths) = e.kind else { panic!("parsed as another event") };
+            assert_eq!(paths, public.clone().map(|path| vec![path]));
+            public
         }).collect();
     assert_eq!(kinds, [Some("/exports/a.json".into()), None]);
 }

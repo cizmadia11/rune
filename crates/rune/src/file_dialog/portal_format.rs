@@ -39,9 +39,13 @@ pub(super) fn path_bytes(path: &Path) -> Option<Vec<u8>> {
 
 /// The `Response` signal: 0 is a choice, 1 a cancelled dialog, 2 a dialog that ended another
 /// way (for example closed with its parent), which is also no choice.
-pub(super) fn outcome(status: u32, uris: &[String]) -> Result<Option<PathBuf>, FileDialogError> {
+pub(super) fn outcome(status: u32, uris: &[String], multiple: bool) -> super::OpenFilesResult {
     match status {
-        0 => uris.first().map(|uri| uri_path(uri)).transpose(),
+        0 if uris.is_empty() => Ok(None),
+        0 => {
+            let chosen = if multiple { uris } else { &uris[..1] };
+            chosen.iter().map(|uri| uri_path(uri)).collect::<Result<_, _>>().map(Some)
+        }
         1 | 2 => Ok(None),
         n => Err(FileDialogError(format!("file dialog portal response {n}"))),
     }
@@ -79,12 +83,14 @@ mod tests {
     fn uris(list: &[&str]) -> Vec<String> { list.iter().map(|s| (*s).into()).collect() }
     #[test]
     fn chosen_uris_become_percent_decoded_paths() {
-        assert_eq!(outcome(0, &uris(&["file:///home/a/My%20Export%20%E5%BD%95.csv"])).unwrap(),
-            Some(PathBuf::from("/home/a/My Export 录.csv")));
-        assert_eq!(outcome(0, &uris(&["file://localhost/tmp/a%2fb", "file:///tmp/second"])).unwrap(),
-            Some(PathBuf::from("/tmp/a/b")));
-        assert_eq!(outcome(0, &uris(&["file://LOCALHOST/tmp/a"])).unwrap(), Some(PathBuf::from("/tmp/a")));
-        assert_eq!(outcome(0, &[]).unwrap(), None);
+        assert_eq!(outcome(0, &uris(&["file:///home/a/My%20Export%20%E5%BD%95.csv"]), false).unwrap(),
+            Some(vec![PathBuf::from("/home/a/My Export 录.csv")]));
+        let two = uris(&["file://localhost/tmp/a%2fb", "file:///tmp/second"]);
+        assert_eq!(outcome(0, &two, false).unwrap(), Some(vec![PathBuf::from("/tmp/a/b")]));
+        assert_eq!(outcome(0, &two, true).unwrap(), Some(vec!["/tmp/a/b".into(), "/tmp/second".into()]));
+        assert!(outcome(0, &uris(&["file:///a", "https://example.com/b"]), true).is_err());
+        assert_eq!(outcome(0, &uris(&["file://LOCALHOST/tmp/a"]), false).unwrap(), Some(vec![PathBuf::from("/tmp/a")]));
+        assert_eq!(outcome(0, &[], true).unwrap(), None);
         // A malformed or truncated escape stays literal.
         assert_eq!(uri_path("file:///tmp/100%").unwrap(), PathBuf::from("/tmp/100%"));
         assert_eq!(uri_path("file:///tmp/1%2").unwrap(), PathBuf::from("/tmp/1%2"));
@@ -96,9 +102,9 @@ mod tests {
     }
     #[test]
     fn cancelled_or_ended_dialog_is_no_choice() {
-        assert_eq!(outcome(1, &uris(&["file:///tmp/a"])).unwrap(), None);
-        assert_eq!(outcome(2, &[]).unwrap(), None);
-        assert!(outcome(3, &[]).is_err());
+        assert_eq!(outcome(1, &uris(&["file:///tmp/a"]), true).unwrap(), None);
+        assert_eq!(outcome(2, &[], false).unwrap(), None);
+        assert!(outcome(3, &[], false).is_err());
     }
     #[test]
     fn filters_folders_and_parents_use_portal_formats() {

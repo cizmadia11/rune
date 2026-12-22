@@ -3807,6 +3807,7 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "dioxus-devtools",
+ "futures-channel",
  "futures-lite",
  "half",
  "image",

@@ -1,19 +1,34 @@
 use super::*;
-use crate::file_dialog::{DialogState, FileDialogError, FileDialogKind, FileDialogOptions, FileDialogResult, Pending, Request};
+use crate::file_dialog::{DialogKind, DialogState, FileDialogError, FileDialogKind, FileDialogOptions, OpenFilesResult, Pending, Request};
 
 impl RuntimeCore {
-    /// The file dialog showing, or about to show, from [`Tx::open_file`], [`Tx::save_file`] or
-    /// [`Tx::open_folder`].
+    /// Both [`Tx::open_file`] and [`Tx::open_files`] are Open dialogs.
     pub fn file_dialog(&self) -> Option<(FileDialogKind, &FileDialogOptions)> {
-        self.host.file_dialog.pending().map(|d| (d.kind, &d.options))
+        self.host.file_dialog.pending().map(|d| (d.kind.base(), &d.options))
+    }
+
+    pub fn file_dialog_allows_multiple(&self) -> bool {
+        self.host.file_dialog.pending().is_some_and(|d| d.kind == DialogKind::OpenFiles)
     }
 
     /// Answers the file dialog showing as if the user chose `path`, or cancelled with `None`.
     /// Its callback runs on the next frame. For tests and headless drivers; native dialogs
     /// answer themselves.
     pub fn resolve_file_dialog(&mut self, path: Option<std::path::PathBuf>) -> Result<(), FileDialogError> {
-        let id = self.host.file_dialog.pending().ok_or_else(|| FileDialogError("no file dialog is open".into()))?.id;
-        self.answer_file_dialog(id, Ok(path));
+        self.resolve_files_dialog(path.map(|path| vec![path]))
+    }
+
+    pub fn resolve_files_dialog(&mut self, paths: Option<Vec<std::path::PathBuf>>) -> Result<(), FileDialogError> {
+        let dialog = self.host.file_dialog.pending().ok_or_else(|| FileDialogError("no file dialog is open".into()))?;
+        if let Some(paths) = &paths {
+            if paths.is_empty() {
+                return Err(FileDialogError("choose at least one path or cancel the dialog".into()));
+            }
+            if paths.len() > 1 && dialog.kind != DialogKind::OpenFiles {
+                return Err(FileDialogError("this dialog accepts only one path".into()));
+            }
+        }
+        self.answer_file_dialog(dialog.id, Ok(paths));
         Ok(())
     }
 
@@ -33,18 +48,18 @@ impl RuntimeCore {
             self.frame.queue.push(Action::FileDialog(id, Err(FileDialogError("a file dialog is already open".into()))));
             return;
         }
-        self.trace_event(format_args!("file-dialog:open:{:?}", request.kind));
+        self.trace_event(format_args!("file-dialog:open:{:?}", request.kind.base()));
         self.host.file_dialog = DialogState::Requested(Pending { id, kind: request.kind, options: request.options });
     }
 
     /// The dialog for the host to show, marked shown. Nothing while it shows.
-    pub(crate) fn take_file_dialog(&mut self) -> Option<(u64, FileDialogKind, FileDialogOptions)> {
+    pub(crate) fn take_file_dialog(&mut self) -> Option<(u64, DialogKind, FileDialogOptions)> {
         let d = self.host.file_dialog.show()?;
         Some((d.id, d.kind, d.options.clone()))
     }
 
     /// Queues dialog `id`'s answer for the next frame, closing it.
-    pub(crate) fn answer_file_dialog(&mut self, id: u64, result: FileDialogResult) {
+    pub(crate) fn answer_file_dialog(&mut self, id: u64, result: OpenFilesResult) {
         self.host.file_dialog.answered(id);
         self.frame.queue.push(Action::FileDialog(id, result));
     }
@@ -56,7 +71,7 @@ impl RuntimeCore {
         }
     }
 
-    pub(in crate::runtime) fn run_file_dialog(&mut self, app: &mut dyn AppDriver, id: u64, result: FileDialogResult, one: &mut Tx) -> bool {
+    pub(in crate::runtime) fn run_file_dialog(&mut self, app: &mut dyn AppDriver, id: u64, result: OpenFilesResult, one: &mut Tx) -> bool {
         let Some(i) = self.host.file_dialog_answers.iter().position(|(dialog, _)| *dialog == id) else { return false };
         let (_, f) = self.host.file_dialog_answers.remove(i);
         self.trace_event(format_args!(
